@@ -213,6 +213,15 @@ void Board::set_socket_input(Socket s, const PointingDevice::Input& input) {
     if (std::optional<PointingDevice>& device = socket(s)) device->set_input(input);
 }
 
+bool Board::input_consumed() const {
+    return (front_device_ && front_device_->input_consumed()) || (back_device_ && back_device_->input_consumed());
+}
+
+void Board::clear_input_consumed() {
+    if (front_device_) front_device_->clear_input_consumed();
+    if (back_device_) back_device_->clear_input_consumed();
+}
+
 // A state made with another device keeps the current one, freshly plugged.
 template <class T>
 void Board::socket_state_io(T& archive, Socket s) {

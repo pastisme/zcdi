@@ -69,6 +69,10 @@ public:
     std::span<const std::byte> plane0_data() const;
     std::span<const std::byte> plane1_data() const;
     std::span<const std::byte> dvc_cart_ram_data() const;
+    // For TAS frontends: false when no plugged device read its input during
+    // the last run_frame(), i.e. a lag frame.
+    bool input_read() const;
+
     // The chips, read-only.
     const chips::Mcd212& mcd212() const;
     const chips::Scc68070Periph& scc68070() const;

@@ -66,6 +66,9 @@ public:
     // The byte finished in this span, with bit 7 set (stop bit), or -1.
     int tick(int cpu_cycles, bool rts_negated);
 
+    bool input_consumed() const { return input_consumed_; }
+    void clear_input_consumed() { input_consumed_ = false; }
+
     // Speed N; `held` counts packets from 1.
     static int gamepad_speed_n_step(int held) {
         int step = held + (held & 1);
@@ -82,6 +85,7 @@ private:
 
     DeviceId id_;
     Input input_{};
+    bool input_consumed_ = false;
 };
 
 } // namespace zcdi

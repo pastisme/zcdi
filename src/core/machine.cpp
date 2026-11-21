@@ -204,6 +204,7 @@ Machine::VideoFrame Machine::video_frame() const {
 
 void Machine::run_frame() {
     ++frame_count_;
+    board_.clear_input_consumed();
 
     board_.slave_tick_frame(); // once per frame
 

@@ -72,6 +72,8 @@ const dvc::Dvc& MachineInspector::dvc() const { return machine_.board_.dvc_; }
 
 int MachineInspector::line() const { return machine_.line_; }
 
+bool MachineInspector::input_read() const { return machine_.board_.input_consumed(); }
+
 std::span<const std::byte> MachineInspector::nvram_data() const { return machine_.board_.nvram_data(); }
 
 std::span<const std::byte> MachineInspector::plane0_data() const { return machine_.board_.plane0_data(); }

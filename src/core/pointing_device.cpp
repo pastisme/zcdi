@@ -93,6 +93,7 @@ void PointingDevice::absolute_packet() {
 }
 
 void PointingDevice::prepare_packet() {
+    input_consumed_ = true;
     packet_len_ = 0;
     if (absolute()) {
         absolute_packet();

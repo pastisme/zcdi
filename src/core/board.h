@@ -248,6 +248,9 @@ public:
     // Once per frame, before run_frame().
     void set_socket_input(Socket socket, const PointingDevice::Input& input);
 
+    bool input_consumed() const;
+    void clear_input_consumed();
+
     // Returns the CPU interrupt level; Machine polls it after every CPU chunk.
     int update_interrupts();
 
