@@ -1,5 +1,6 @@
 #pragma once
 // Files in memory, so no test needs a real file: name -> contents.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +38,8 @@ inline std::unique_ptr<zcdi::DiscContext> memory_context(const std::string& path
     };
     auto shared = std::make_shared<const MemFiles>(std::move(files));
     auto ctx = std::make_unique<zcdi::DiscContext>(path);
-    ctx->open_read = [shared](const std::string& p) -> zcdi::DiscContext::Handle {
+    ctx->open_read = [shared](std::string p) -> zcdi::DiscContext::Handle {
+        std::replace(p.begin(), p.end(), '\\', '/'); // either separator, as on Windows
         auto it = shared->find(p);
         return it == shared->end() ? nullptr : new Open{&it->second};
     };
