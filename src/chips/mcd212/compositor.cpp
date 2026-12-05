@@ -256,35 +256,92 @@ void Mcd212::composite_row(const uint32_t* row_a, const uint32_t* row_b, int wid
     // The frame player shows on every vsd pixel, studio black outside its window.
     const uint32_t backdrop = dvc_attached_ && icm_ev_ ? kStudioBlack : k4bppColor[backdrop_color_ & 0xf];
     // One loop per step, so the column doubling isn't tested per pixel.
-    auto run = [&](auto step_c) {
-        constexpr int kStep = decltype(step_c)::value;
-        for (int i = 0; i < width; ++i) {
-            const int x = i * kStep;
-            const uint32_t a = row_a[i], b = row_b[i];
-            const bool opaque_a = a != kNoPixel, opaque_b = b != kNoPixel;
-            uint32_t out;
-            if (opaque_a && opaque_b) {
-                out = mix ? blend(a, weight_a[x], b, weight_b[x])
-                          : (b_in_front ? solo(b, weight_b[x]) : solo(a, weight_a[x]));
-            } else if (opaque_a) {
-                out = solo(a, weight_a[x]);
-            } else if (opaque_b) {
-                out = solo(b, weight_b[x]);
-            } else {
-                out = backdrop;
+    auto run = [&](auto pixel) {
+        auto loop = [&](auto step_c) {
+            constexpr int kStep = decltype(step_c)::value;
+            for (int i = 0; i < width; ++i) {
+                const int x = i * kStep;
+                bool is_backdrop = false;
+                const uint32_t out = pixel(i, x, is_backdrop);
+                for (int k = 0; k < kStep; ++k) {
+                    row[x + k] = out;
+                    mask[x + k] = is_backdrop;
+                }
             }
-            const uint8_t is_backdrop = !opaque_a && !opaque_b;
-            for (int k = 0; k < kStep; ++k) {
-                row[x + k] = out;
-                mask[x + k] = is_backdrop;
-            }
+        };
+        if (step == 2) {
+            loop(std::integral_constant<int, 2>{});
+        } else {
+            loop(std::integral_constant<int, 1>{});
         }
     };
-    if (step == 2) {
-        run(std::integral_constant<int, 2>{});
-    } else {
-        run(std::integral_constant<int, 1>{});
+
+    // Whole rows first: a plane with no pixel drops out, and so does the back plane
+    // behind an opaque front plane when mixing is off.
+    int count_a = 0, count_b = 0;
+    for (int i = 0; i < width; ++i) {
+        count_a += row_a[i] != kNoPixel;
+        count_b += row_b[i] != kNoPixel;
     }
+    const uint32_t* plane = nullptr;
+    const uint8_t* weight = nullptr;
+    if (count_a == 0 && count_b == 0) {
+        std::fill(row, row + width * step, backdrop);
+        std::fill(mask, mask + width * step, uint8_t(1));
+        return;
+    } else if (count_b == 0 || (!mix && !b_in_front && count_a == width)) {
+        plane = row_a;
+        weight = weight_a;
+    } else if (count_a == 0 || (!mix && b_in_front && count_b == width)) {
+        plane = row_b;
+        weight = weight_b;
+    }
+    // ICF 63 is a factor of 1: the colors as they are.
+    // Column 0 rejects most rows; no early exit after it, to help the compiler vectorise the loop.
+    auto identity = [&](const uint8_t* w) {
+        if (w[0] != 63) return false;
+        uint8_t other = 0;
+        for (int x = 0; x < width * step; ++x)
+            other |= w[x] ^ 63;
+        return other == 0;
+    };
+    if (plane) {
+        if (identity(weight)) {
+            run([&](int i, int, bool& is_backdrop) {
+                is_backdrop = plane[i] == kNoPixel;
+                return is_backdrop ? backdrop : plane[i] & 0x00ffffffu;
+            });
+        } else {
+            run([&](int i, int x, bool& is_backdrop) {
+                is_backdrop = plane[i] == kNoPixel;
+                return is_backdrop ? backdrop : solo(plane[i], weight[x]);
+            });
+        }
+        return;
+    }
+    if (!mix && identity(weight_a) && identity(weight_b)) {
+        const uint32_t* front = b_in_front ? row_b : row_a;
+        const uint32_t* back = b_in_front ? row_a : row_b;
+        run([&](int i, int, bool& is_backdrop) {
+            const uint32_t c = front[i] != kNoPixel ? front[i] : back[i];
+            is_backdrop = c == kNoPixel;
+            return is_backdrop ? backdrop : c & 0x00ffffffu;
+        });
+        return;
+    }
+
+    run([&](int i, int x, bool& is_backdrop) {
+        const uint32_t a = row_a[i], b = row_b[i];
+        const bool opaque_a = a != kNoPixel, opaque_b = b != kNoPixel;
+        is_backdrop = !opaque_a && !opaque_b;
+        if (opaque_a && opaque_b) {
+            return mix ? blend(a, weight_a[x], b, weight_b[x])
+                       : (b_in_front ? solo(b, weight_b[x]) : solo(a, weight_a[x]));
+        }
+        if (opaque_a) return solo(a, weight_a[x]);
+        if (opaque_b) return solo(b, weight_b[x]);
+        return backdrop;
+    });
 }
 
 void Mcd212::decode_plane_row(int path, const uint8_t* plane_ram, std::size_t plane_size, uint32_t* row, int step) {

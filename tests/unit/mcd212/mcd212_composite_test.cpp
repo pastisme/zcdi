@@ -155,6 +155,40 @@ TEST_CASE("composite_row matches the Green Book on random rows of every width") 
     }
 }
 
+TEST_CASE("composite_row matches the Green Book on rows with an empty or opaque plane") {
+    std::mt19937 rng(3);
+    enum Kind { kEmpty, kOpaque, kMixed };
+    auto make_row = [&](Kind kind) {
+        std::vector<uint32_t> r(kFbWidth);
+        for (uint32_t& p : r) {
+            const bool absent = kind == kEmpty || (kind == kMixed && rng() % 3 == 0);
+            p = absent ? kNoPixel : (rng() & 0x00ffffffu);
+        }
+        return r;
+    };
+    for (const Setup& s : setups()) {
+        Mcd212 mcd = make(s);
+        zcdi_test::RegionWeights& w = access_private::weight_factor_line_(mcd);
+        for (bool identity : {true, false}) {
+            for (int x = 0; x < kFbWidth; ++x) {
+                w[0][x] = identity ? 63 : uint8_t(rng() % 64);
+                w[1][x] = identity ? 63 : uint8_t(rng() % 64);
+            }
+            for (Kind ka : {kEmpty, kOpaque, kMixed}) {
+                for (Kind kb : {kEmpty, kOpaque, kMixed}) {
+                    for (int step : {1, 2}) {
+                        CAPTURE(identity);
+                        CAPTURE(int(ka));
+                        CAPTURE(int(kb));
+                        CAPTURE(step);
+                        check_row(mcd, s, make_row(ka), make_row(kb), kFbWidth / step, step);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("decode_plane_row hides the pixels plane_transparent picks, for every condition") {
     constexpr int kLineWidth = zcdi::chips::Mcd212SaveState::kLineWidth;
     constexpr uint32_t kLine = 0x1000;
