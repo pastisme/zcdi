@@ -311,8 +311,32 @@ void Mcd212::decode_plane_row(int path, const uint8_t* plane_ram, std::size_t pl
     }
     TransparencyRule rule = transparency_rule(path);
     if (plane_parked(path)) rule.color_key = false; // no pixels to compare
-    for (int i = 0; i < width; ++i) {
-        if (!opaque[i] || is_transparent(rule, row[i], i * step)) row[i] = kNoPixel;
+    if (rule.always) {
+        // Every pixel matches: all hidden, or (inverted) only the absent ones.
+        for (int i = 0; i < width; ++i)
+            if (!rule.invert || !opaque[i]) row[i] = kNoPixel;
+        return;
+    }
+    // One loop per condition, so the rule isn't decoded per pixel.
+    const bool* flags = rule.flag >= 0 ? region_flag_line_[rule.flag] : nullptr;
+    auto hide = [&](auto use_flag, auto use_key) {
+        for (int i = 0; i < width; ++i) {
+            bool matches = false;
+            if constexpr (decltype(use_flag)::value) matches = flags[i * step];
+            if constexpr (decltype(use_key)::value) matches |= ((row[i] ^ rule.key) & rule.compared_bits) == 0;
+            row[i] = (!opaque[i] | (matches != rule.invert)) ? kNoPixel : row[i];
+        }
+    };
+    using Yes = std::true_type;
+    using No = std::false_type;
+    if (flags && rule.color_key) {
+        hide(Yes{}, Yes{});
+    } else if (flags) {
+        hide(Yes{}, No{});
+    } else if (rule.color_key) {
+        hide(No{}, Yes{});
+    } else {
+        hide(No{}, No{});
     }
 }
 
