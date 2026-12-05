@@ -215,9 +215,9 @@ public:
     bool irq_asserted() const;
     int iack_vector() const;
 
-    // The shown picture, RGBA8888; frame_rgba() is valid only while has_frame().
+    // The shown picture, 0x00RRGGBB; frame_xrgb() is valid only while has_frame().
     bool has_frame() const { return video_.has_frame(); }
-    const uint8_t* frame_rgba() const { return video_.frame_rgba(); }
+    const uint32_t* frame_xrgb() const { return video_.frame_xrgb(); }
     int width() const { return video_.width(); }
     int height() const { return video_.height(); }
     DisplayWindow display_window() const;

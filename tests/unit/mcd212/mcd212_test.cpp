@@ -1,7 +1,9 @@
 #include "doctest.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 #include "chips/mcd212/mcd212.h"
 #include "support/mcd212_field.h"
@@ -156,10 +158,8 @@ TEST_CASE("the cursor is drawn over DVC video") {
     constexpr uint32_t kCursorBlink = (1u << 19) | (1u << 16);
 
     static uint8_t planes[2][0x80000] = {};
-    static uint8_t video[kLineWidth * kFbHeight * 4];
-    for (std::size_t i = 0; i < sizeof(video); i += 4) {
-        video[i] = 0x00; video[i + 1] = 0xc8; video[i + 2] = 0x00; video[i + 3] = 0xff;
-    }
+    static uint32_t video[kLineWidth * kFbHeight];
+    std::fill(std::begin(video), std::end(video), kVideoGreen);
 
     {
         Mcd212 mcd;
@@ -207,10 +207,8 @@ TEST_CASE("DVC video needs a latched window and Show") {
     constexpr uint32_t kBlack = 0x00101010u;      // studio black
     constexpr uint32_t kBackdropRed = 0x00e61010u;  // k4bppColor[0xc]
     static uint8_t planes[2][0x80000] = {};
-    static uint8_t video[32 * 16 * 4];
-    for (std::size_t i = 0; i < sizeof(video); i += 4) {
-        video[i] = 0x00; video[i + 1] = 0xc8; video[i + 2] = 0x00; video[i + 3] = 0xff;
-    }
+    static uint32_t video[32 * 16];
+    std::fill(std::begin(video), std::end(video), kVideoGreen);
     auto shown = [&](uint16_t win_w, uint16_t win_h, bool show, int x, int y, bool attached = true) {
         Mcd212 mcd;
         load_register(mcd, 0, kRegBackdropColor, 0xc);
@@ -231,6 +229,12 @@ TEST_CASE("DVC video needs a latched window and Show") {
     CHECK(shown(0, 0, true, 2 * 10, 20) == kBlack);
     // No cartridge: the backdrop stays.
     CHECK(shown(32, 16, true, 2 * 10, 20, /*attached=*/false) == kBackdropRed);
+    // Every window width: the last column is video, the next one black.
+    for (uint16_t w = 1; w <= 32; ++w) {
+        CAPTURE(w);
+        CHECK(shown(w, 16, true, 2 * (10 + w) - 1, 20) == kVideoGreen);
+        CHECK(shown(w, 16, true, 2 * (10 + w), 20) == kBlack);
+    }
 }
 
 // With the VCD pixel clock each output tick averages its sample
@@ -238,12 +242,9 @@ TEST_CASE("DVC video needs a latched window and Show") {
 // first pixel.
 TEST_CASE("VCD pixel clock video is averaged over 4 ticks") {
     static uint8_t planes[2][0x80000] = {};
-    static uint8_t video[32 * 16 * 4];
+    static uint32_t video[32 * 16];
     auto fill = [&](bool step) {  // grey 200, or 0 left of pixel 16 with step
-        for (std::size_t i = 0; i < sizeof(video); i += 4) {
-            const uint8_t v = (step && (i / 4) % 32 < 16) ? 0 : 200;
-            video[i] = v; video[i + 1] = v; video[i + 2] = v; video[i + 3] = 0xff;
-        }
+        for (std::size_t i = 0; i < std::size(video); ++i) video[i] = (step && i % 32 < 16) ? 0 : 0x00c8c8c8u;
     };
     auto column = [&](uint16_t scrpos_x, int c) {
         Mcd212 mcd;

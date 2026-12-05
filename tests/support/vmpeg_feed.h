@@ -86,10 +86,10 @@ inline std::vector<uint8_t> demux_video(const uint8_t* data, size_t size) {
     return es;
 }
 
-// The shown frame's RGBA bytes, empty when nothing is shown.
+// The shown frame's pixels as bytes, empty when nothing is shown.
 inline std::vector<uint8_t> frame_bytes(const zcdi::dvc::DvcVideo& v) {
     if (!v.has_frame()) return {};
-    const uint8_t* p = v.frame_rgba();
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(v.frame_xrgb());
     return std::vector<uint8_t>(p, p + size_t(v.width()) * size_t(v.height()) * 4);
 }
 

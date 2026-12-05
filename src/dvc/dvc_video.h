@@ -17,7 +17,7 @@ struct DvcVideoSaveState {
     bool last_picture_pending_ = false;
     bool program_end_waiting_ = false; // 0xB9 demuxed, applies once the input is used up
 
-    // Converted to RGBA when presented, so the queue (and states) hold 4:2:0.
+    // Converted to RGB when presented, so the queue (and states) hold 4:2:0.
     struct PendingPicture {
         std::vector<uint8_t> yuv; // Y rows, then Cb, then Cr, unpadded
         int width = 0;
@@ -133,8 +133,8 @@ public:
     bool has_frame() const { return has_frame_; }
     int width() const { return presented_.width; }
     int height() const { return presented_.height; }
-    // RGBA8888, width()*height()*4 bytes, valid only while has_frame().
-    const uint8_t* frame_rgba() const { return rgba_.data(); }
+    // 0x00RRGGBB, width()*height() pixels, valid only while has_frame().
+    const uint32_t* frame_xrgb() const { return xrgb_.data(); }
 
     // The first I picture of a GOP or of a sequence.
     bool presented_starts_gop() const { return presented_.starts_gop; }
@@ -176,8 +176,8 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    // presented_ as RGBA; rebuilt on load, not saved.
-    std::vector<uint8_t> rgba_;
+    // presented_ as 0x00RRGGBB; rebuilt on load, not saved.
+    std::vector<uint32_t> xrgb_;
 
     bool make_pending(const void* fbuf, PendingPicture& pending);
     void begin_step(uint32_t done_at);
@@ -187,6 +187,9 @@ private:
     uint32_t arrival(uint64_t offset) const;
     void convert_presented();
 };
+
+// A presented picture (Y, Cb, Cr planes, unpadded 4:2:0) as 0x00RRGGBB at studio levels.
+void yuv_to_studio_xrgb(const uint8_t* yuv, int width, int height, uint32_t* dest);
 
 } // namespace dvc
 } // namespace zcdi

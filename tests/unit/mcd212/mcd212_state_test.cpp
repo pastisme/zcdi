@@ -55,19 +55,19 @@ TEST_CASE("a restored MCD212 renders the same next frames") {
 }
 
 TEST_CASE("a restored MCD212 re-binds the DVC frame only when it still fits") {
-    std::vector<uint8_t> rgba(16 * 8 * 4, 0x80);
+    std::vector<uint32_t> xrgb(16 * 8, 0x808080u);
     Mcd212 a;
-    a.set_dvc_frame(rgba.data(), 16, 8);
+    a.set_dvc_frame(xrgb.data(), 16, 8);
     const std::vector<uint8_t> state = zcdi_test::save_state(a);
 
     Mcd212 b;
     REQUIRE(zcdi_test::load_state(b, state));
-    b.rebind_dvc_frame(rgba.data(), rgba.size() - 1);  // too small: disabled
+    b.rebind_dvc_frame(xrgb.data(), xrgb.size() - 1);  // too small: disabled
     CHECK(zcdi_test::save_state(b) != state);
 
     Mcd212 c;
     REQUIRE(zcdi_test::load_state(c, state));
-    c.rebind_dvc_frame(rgba.data(), rgba.size());
+    c.rebind_dvc_frame(xrgb.data(), xrgb.size());
     CHECK(zcdi_test::save_state(c) == state);
 }
 

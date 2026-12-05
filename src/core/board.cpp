@@ -84,7 +84,7 @@ void Board::video_end_of_line(int line) {
 
 void Board::video_end_field() {
     if (dvc_.has_frame()) {
-        mcd212_.set_dvc_frame(dvc_.frame_rgba(), dvc_.width(), dvc_.height());
+        mcd212_.set_dvc_frame(dvc_.frame_xrgb(), dvc_.width(), dvc_.height());
     }
     mcd212_.set_dvc_attached(dvc_cart_present());
     const dvc::Dvc::DisplayWindow w = dvc_.display_window();
@@ -115,7 +115,7 @@ void Board::state_io(T& archive) {
     if constexpr (T::kLoading) {
         sync_tray();
         // The load replaced the picture the overlay pointed into.
-        mcd212_.rebind_dvc_frame(dvc_.frame_rgba(), size_t(dvc_.width()) * size_t(dvc_.height()) * 4);
+        mcd212_.rebind_dvc_frame(dvc_.frame_xrgb(), size_t(dvc_.width()) * size_t(dvc_.height()));
     }
 }
 ZCDI_STATE_IO_INSTANTIATE(Board);

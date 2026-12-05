@@ -297,10 +297,10 @@ public:
     // Width / height of the active area as shown on a TV.
     double display_aspect() const { return display_aspect_; }
 
-    // RGBA8888, not owned; must stay valid through the next end_field().
+    // 0x00RRGGBB, not owned; must stay valid through the next end_field().
     // width or height <= 0 disables the overlay.
-    void set_dvc_frame(const uint8_t* rgba, int width, int height) {
-        dvc_frame_ = rgba;
+    void set_dvc_frame(const uint32_t* xrgb, int width, int height) {
+        dvc_frame_ = xrgb;
         dvc_frame_width_ = width;
         dvc_frame_height_ = height;
     }
@@ -309,13 +309,13 @@ public:
     template <class T>
     void state_io(T& archive);
 
-    // After a load: re-points the DVC overlay at `rgba` (`size` bytes) if
+    // After a load: re-points the DVC overlay at `xrgb` (`pixels` long) if
     // the saved state had a frame bound and it still fits, else disables it.
-    void rebind_dvc_frame(const uint8_t* rgba, size_t size) {
-        size_t need = size_t(dvc_frame_width_ > 0 ? dvc_frame_width_ : 0) *
-                      size_t(dvc_frame_height_ > 0 ? dvc_frame_height_ : 0) * 4;
-        if (rgba && need > 0 && need <= size) {
-            dvc_frame_ = rgba;
+    void rebind_dvc_frame(const uint32_t* xrgb, size_t pixels) {
+        size_t need =
+            size_t(dvc_frame_width_ > 0 ? dvc_frame_width_ : 0) * size_t(dvc_frame_height_ > 0 ? dvc_frame_height_ : 0);
+        if (xrgb && need > 0 && need <= pixels) {
+            dvc_frame_ = xrgb;
         } else {
             set_dvc_frame(nullptr, 0, 0);
         }
@@ -416,7 +416,7 @@ private:
     bool region_pairs_uniform_ = true;
     bool region_arrays_dirty_ = false;
 
-    const uint8_t* dvc_frame_ = nullptr;
+    const uint32_t* dvc_frame_ = nullptr;
     // FMV window, not saved: set_dvc_window() runs before every end_field().
     uint16_t dvc_scrpos_x_ = 0;
     uint16_t dvc_scrpos_y_ = 0;

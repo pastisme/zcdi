@@ -1,6 +1,7 @@
 #include "dvc/dvc_video.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 
@@ -43,8 +44,20 @@ void pack_yuv(const mpeg2_fbuf_t& fbuf, const mpeg2_sequence_t& seq, std::vector
     }
 }
 
+// clamp_u8(v) for v in -256..511, as kClamp[v + 256].
+using ClampTable = std::array<uint8_t, 768>;
+constexpr ClampTable make_clamp_table() {
+    ClampTable t{};
+    for (std::size_t i = 0; i < t.size(); ++i)
+        t[i] = clamp_u8(int(i) - 256);
+    return t;
+}
+constexpr ClampTable kClamp = make_clamp_table();
+
+} // namespace
+
 // Studio levels (black 16) like the MCD212 planes, Green Book V.4.4.2.2.
-void yuv_to_studio_rgba(const uint8_t* yuv, int width, int height, uint8_t* dest) {
+void yuv_to_studio_xrgb(const uint8_t* yuv, int width, int height, uint32_t* dest) {
     const size_t cw = chroma_width(width);
     const uint8_t* cb_plane = yuv + size_t(width) * size_t(height);
     const uint8_t* cr_plane = cb_plane + cw * chroma_height(height);
@@ -52,8 +65,8 @@ void yuv_to_studio_rgba(const uint8_t* yuv, int width, int height, uint8_t* dest
         const uint8_t* luma = yuv + size_t(y) * size_t(width);
         const uint8_t* cb_row = cb_plane + size_t(y >> 1) * cw;
         const uint8_t* cr_row = cr_plane + size_t(y >> 1) * cw;
-        uint8_t* out = dest + size_t(y) * size_t(width) * 4;
-        // Each chroma sample covers two pixels.
+        uint32_t* out = dest + size_t(y) * size_t(width);
+        // Each chroma sample covers two pixels; an odd width ends on half a pair.
         for (int x = 0; x < width; x += 2) {
             const int cb = cb_row[x >> 1] - 128;
             const int cr = cr_row[x >> 1] - 128;
@@ -61,16 +74,18 @@ void yuv_to_studio_rgba(const uint8_t* yuv, int width, int height, uint8_t* dest
             const int r = (cr * 91881) >> 16;
             const int g = (cb * 22554 + cr * 46802) >> 16;
             const int b = (cb * 116130) >> 16;
-            for (int i = x; i < x + 2 && i < width; ++i) {
-                const int l = luma[i];
-                out[4 * i + 0] = clamp_u8(l + r);
-                out[4 * i + 1] = clamp_u8(l - g);
-                out[4 * i + 2] = clamp_u8(l + b);
-                out[4 * i + 3] = 0xff;
-            }
+            // l + r, l - g and l + b stay within -256..511.
+            const uint8_t* red = kClamp.data() + 256 + r;
+            const uint8_t* green = kClamp.data() + 256 - g;
+            const uint8_t* blue = kClamp.data() + 256 + b;
+            auto pixel = [&](int l) { return (uint32_t(red[l]) << 16) | (uint32_t(green[l]) << 8) | blue[l]; };
+            out[x] = pixel(luma[x]);
+            if (x + 1 < width) out[x + 1] = pixel(luma[x + 1]);
         }
     }
 }
+
+namespace {
 
 // The sequence header's picture_rate code, from libmpeg2's frame period (27 MHz ticks).
 int picture_rate_code(unsigned frame_period) {
@@ -376,8 +391,8 @@ bool DvcVideo::present_next_frame() {
 }
 
 void DvcVideo::convert_presented() {
-    rgba_.resize(size_t(presented_.width) * size_t(presented_.height) * 4);
-    yuv_to_studio_rgba(presented_.yuv.data(), presented_.width, presented_.height, rgba_.data());
+    xrgb_.resize(size_t(presented_.width) * size_t(presented_.height));
+    yuv_to_studio_xrgb(presented_.yuv.data(), presented_.width, presented_.height, xrgb_.data());
 }
 
 template <class T>
@@ -393,7 +408,7 @@ void DvcVideo::state_io(T& archive) {
         if (has_frame_ && !archive.failed()) {
             convert_presented();
         } else {
-            rgba_.clear();
+            xrgb_.clear();
         }
     }
     archive.end_section();

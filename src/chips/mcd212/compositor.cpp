@@ -408,17 +408,13 @@ void Mcd212::overlay_dvc_frame() {
     for (int y = 0; y < height; ++y) {
         const std::size_t row = std::size_t(dvc_scrpos_y_ + y) * kFbWidth + 2 * std::size_t(dvc_scrpos_x_);
         const std::size_t src_y = std::size_t(dvc_decoff_y_) + y;
-        const uint8_t* src = dvc_frame_ + (src_y * dvc_frame_width_ + dvc_decoff_x_) * 4;
+        const uint32_t* src = dvc_frame_ + src_y * dvc_frame_width_ + dvc_decoff_x_;
         // Locals: stores through `out` would otherwise reload members per pixel.
         uint32_t* out = fb_.data() + row;
         const uint8_t* vsd = backdrop_mask_.data() + row;
-        auto pixel = [src](std::size_t i) {
-            const uint8_t* p = src + i * 4;
-            return (uint32_t(p[0]) << 16) | (uint32_t(p[1]) << 8) | uint32_t(p[2]);
-        };
         if (vcd) {
-            const uint32_t lead = dvc_scrpos_x_ == 0 ? 0 : pixel(0);
-            auto sample = [&](int t) { return t < 0 ? lead : pixel(std::size_t(t) * 231 / 1024); };
+            const uint32_t lead = dvc_scrpos_x_ == 0 ? 0 : src[0];
+            auto sample = [&](int t) { return t < 0 ? lead : src[std::size_t(t) * 231 / 1024]; };
             for (int c = 0; c < columns; ++c) {
                 if (!vsd[c]) continue;
                 uint32_t r = 0, g = 0, b = 0;
@@ -433,7 +429,7 @@ void Mcd212::overlay_dvc_frame() {
             continue;
         }
         for (int c = 0; c < columns; c += 2) {
-            const uint32_t color = pixel(std::size_t(c / 2));
+            const uint32_t color = src[c / 2];
             if (vsd[c]) out[c] = color;
             if (vsd[c + 1]) out[c + 1] = color;
         }

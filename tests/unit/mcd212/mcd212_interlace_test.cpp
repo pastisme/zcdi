@@ -41,17 +41,11 @@ int field(Mcd212& mcd, Planes& p, int lines = kPalLines) {
 bool even_list_ran(Mcd212& mcd) { return (mcd.read_byte(kCsr2R) & 0x04) != 0; }
 bool pa(Mcd212& mcd) { return (mcd.read_byte(kCsr1R) & 0x20) != 0; }
 
-struct Pictures {
-    std::vector<uint8_t> red = std::vector<uint8_t>(kLineWidth * kFbHeight * 4), blue = red;
-    Pictures() {
-        for (std::size_t i = 0; i < red.size(); i += 4) {
-            red[i] = 0xc8;
-            blue[i + 2] = 0xc8;
-            red[i + 3] = blue[i + 3] = 0xff;
-        }
-    }
-};
 constexpr uint32_t kRed = 0x00c80000u, kBlue = 0x000000c8u;
+struct Pictures {
+    std::vector<uint32_t> red = std::vector<uint32_t>(kLineWidth * kFbHeight, kRed),
+                          blue = std::vector<uint32_t>(kLineWidth * kFbHeight, kBlue);
+};
 
 // The whole picture is DVC, so each field's colour is its frame's.
 void show_dvc(Mcd212& mcd) {
