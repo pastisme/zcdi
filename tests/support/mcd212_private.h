@@ -16,6 +16,9 @@ ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, void(int, const uint8_t*, std::size_t, u
                    decode_double_res_line)
 ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, uint32_t(uint32_t, bool, uint32_t, bool, uint8_t, uint8_t) const,
                    composite_pixel)
+ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, void(const uint32_t*, const uint32_t*, int, int, uint32_t*, uint8_t*) const,
+                   composite_row)
+ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, void(int, const uint8_t*, std::size_t, uint32_t*, int), decode_plane_row)
 ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, bool(int, bool) const, rgb555_transparent)
 ACCESS_PRIVATE_FUN(zcdi::chips::Mcd212, void(), update_region_arrays)
 

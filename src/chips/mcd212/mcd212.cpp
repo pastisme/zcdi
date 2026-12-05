@@ -54,7 +54,9 @@ void Mcd212::state_io(T& archive) {
 }
 ZCDI_STATE_IO_INSTANTIATE(Mcd212);
 
-bool Mcd212SaveState::state_valid() const { return clut_bank_[0] <= 3 && clut_bank_[1] <= 3; }
+bool Mcd212SaveState::state_valid() const {
+    return clut_bank_[0] <= 3 && clut_bank_[1] <= 3 && weight_factor_[0] <= 63 && weight_factor_[1] <= 63;
+}
 
 // fb_ and backdrop_mask_ aren't saved: every field rewrites every line.
 void Mcd212::rebuild_after_load() {

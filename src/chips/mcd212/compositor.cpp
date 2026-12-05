@@ -3,7 +3,9 @@
 #include "core/util.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <type_traits>
 
 namespace zcdi {
 namespace chips {
@@ -13,6 +15,43 @@ using namespace mcd212;
 namespace {
 // A plane pixel that shows nothing; real colors only use the low 24 bits.
 constexpr uint32_t kNoPixel = 0xff000000u;
+
+// ICF * (C' - 16), ICF = ICF'/63, rounded half away from zero (Green Book V.5.9).
+constexpr int weighted_component(int c, int w) {
+    const int d = (c - 16) * w;
+    return d >= 0 ? (d + 31) / 63 : -((31 - d) / 63);
+}
+
+using WeightTable = std::array<std::array<int16_t, 256>, 64>;
+
+constexpr WeightTable make_weight_table() {
+    WeightTable t{};
+    for (std::size_t w = 0; w < t.size(); ++w)
+        for (std::size_t c = 0; c < t[w].size(); ++c)
+            t[w][c] = int16_t(weighted_component(int(c), int(w)));
+    return t;
+}
+
+// weighted_component(c, w) is kWeighted[w][c].
+constexpr WeightTable kWeighted = make_weight_table();
+
+// One plane, weight w. v + 16 stays within 0..255 for every entry: no clamp.
+inline uint32_t solo(uint32_t color, uint8_t w) {
+    if (w == 63) return color & 0x00ffffffu; // ICF 63 is a factor of 1: the color as it is
+    const int16_t* t = kWeighted[w].data();
+    return (uint32_t(t[(color >> 16) & 0xff] + 16) << 16) | (uint32_t(t[(color >> 8) & 0xff] + 16) << 8) |
+           uint32_t(t[color & 0xff] + 16);
+}
+
+// Both planes: C(A)+C(B)-16, one +16 pedestal for the sum, only the sum clipped (V.5.9.1).
+inline uint32_t blend(uint32_t a, uint8_t wa, uint32_t b, uint8_t wb) {
+    const int16_t* ta = kWeighted[wa].data();
+    const int16_t* tb = kWeighted[wb].data();
+    auto ch = [&](int shift) {
+        return uint32_t(clamp_u8(ta[(a >> shift) & 0xff] + tb[(b >> shift) & 0xff] + 16)) << shift;
+    };
+    return ch(16) | ch(8) | ch(0);
+}
 } // namespace
 
 void Mcd212::invalidate_region_arrays() {
@@ -169,50 +208,14 @@ bool Mcd212::rgb555_transparent(int x, bool transparency_bit) const {
 // The weights are this column's, from Region Control.
 uint32_t Mcd212::composite_pixel(uint32_t color_a, bool opaque_a, uint32_t color_b, bool opaque_b, uint8_t weight_a,
                                  uint8_t weight_b) const {
-    // ICF * (C' - 16), ICF = ICF'/63, rounded and signed: only the final sum
-    // is clipped, no per-plane clamp (Green Book V.5.9/V.5.9.1).
-    auto weighted_component = [](int c, uint8_t w) -> int {
-        const int d = (c - 16) * int(w);
-        return d >= 0 ? (d + 31) / 63 : -((31 - d) / 63);
-    };
-
-    bool mix_enabled = (transparency_control_ & kTcrDisableMx) == 0;
-    if (mix_enabled && (opaque_a || opaque_b)) {
-        // C(A)+C(B)-16: one +16 pedestal for the sum (V.5.9.1); a
-        // transparent plane counts as black, whatever it decoded to.
-        auto blend = [&](uint32_t a, uint32_t b, int shift) -> uint8_t {
-            int ca = int((a >> shift) & 0xff);
-            int cb = int((b >> shift) & 0xff);
-            int sum = (opaque_a ? weighted_component(ca, weight_a) : 0) +
-                      (opaque_b ? weighted_component(cb, weight_b) : 0) + 16;
-            return clamp_u8(sum);
-        };
-        uint8_t r = blend(color_a, color_b, 16);
-        uint8_t g = blend(color_a, color_b, 8);
-        uint8_t b = blend(color_a, color_b, 0);
-        return (r << 16) | (g << 8) | b;
+    // Mixing: a transparent plane counts as black, which is the other plane alone.
+    // Mix disabled: the front plane if opaque, else the back one. Neither: backdrop.
+    if (opaque_a && opaque_b) {
+        if ((transparency_control_ & kTcrDisableMx) == 0) return blend(color_a, weight_a, color_b, weight_b);
+        return (plane_order_ & kPorBa) ? solo(color_b, weight_b) : solo(color_a, weight_a);
     }
-
-    // Mix disabled: front plane, else back plane, each with its own weight,
-    // else backdrop. Mixing with neither plane present shows the backdrop too.
-    bool b_in_front = (plane_order_ & kPorBa) != 0;
-    uint32_t front_color = b_in_front ? color_b : color_a;
-    bool front_opaque = b_in_front ? opaque_b : opaque_a;
-    uint32_t back_color = b_in_front ? color_a : color_b;
-    bool back_opaque = b_in_front ? opaque_a : opaque_b;
-    uint8_t front_weight = b_in_front ? weight_b : weight_a;
-    uint8_t back_weight = b_in_front ? weight_a : weight_b;
-
-    auto solo = [&](uint32_t color, uint8_t w) -> uint32_t {
-        if (w == 63) return color & 0x00ffffffu; // ICF 63 is a factor of 1: the color as it is
-        auto ch = [&](int shift) -> uint8_t {
-            return clamp_u8(weighted_component(int((color >> shift) & 0xff), w) + 16);
-        };
-        return (uint32_t(ch(16)) << 16) | (uint32_t(ch(8)) << 8) | uint32_t(ch(0));
-    };
-
-    if (front_opaque) return solo(front_color, front_weight);
-    if (back_opaque) return solo(back_color, back_weight);
+    if (opaque_a) return solo(color_a, weight_a);
+    if (opaque_b) return solo(color_b, weight_b);
     return k4bppColor[backdrop_color_ & 0xf];
 }
 
@@ -246,27 +249,41 @@ void Mcd212::render_line(int line, const uint8_t* plane_a, const uint8_t* plane_
 
 void Mcd212::composite_row(const uint32_t* row_a, const uint32_t* row_b, int width, int step, uint32_t* row,
                            uint8_t* mask) const {
-    // Reuse the last result when a pixel's inputs match its neighbour's.
     const uint8_t* weight_a = weight_factor_line_[0];
     const uint8_t* weight_b = weight_factor_line_[1];
+    const bool mix = (transparency_control_ & kTcrDisableMx) == 0;
+    const bool b_in_front = (plane_order_ & kPorBa) != 0;
     // The frame player shows on every vsd pixel, studio black outside its window.
-    const bool fmv_backdrop = dvc_attached_ && icm_ev_;
-    uint32_t color = 0;
-    for (int i = 0; i < width; ++i) {
-        const int x = i * step;
-        const uint32_t a = row_a[i], b = row_b[i];
-        if (i == 0 || a != row_a[i - 1] || b != row_b[i - 1] || weight_a[x] != weight_a[x - step] ||
-            weight_b[x] != weight_b[x - step]) {
-            color = composite_pixel(a, a != kNoPixel, b, b != kNoPixel, weight_a[x], weight_b[x]);
+    const uint32_t backdrop = dvc_attached_ && icm_ev_ ? kStudioBlack : k4bppColor[backdrop_color_ & 0xf];
+    // One loop per step, so the column doubling isn't tested per pixel.
+    auto run = [&](auto step_c) {
+        constexpr int kStep = decltype(step_c)::value;
+        for (int i = 0; i < width; ++i) {
+            const int x = i * kStep;
+            const uint32_t a = row_a[i], b = row_b[i];
+            const bool opaque_a = a != kNoPixel, opaque_b = b != kNoPixel;
+            uint32_t out;
+            if (opaque_a && opaque_b) {
+                out = mix ? blend(a, weight_a[x], b, weight_b[x])
+                          : (b_in_front ? solo(b, weight_b[x]) : solo(a, weight_a[x]));
+            } else if (opaque_a) {
+                out = solo(a, weight_a[x]);
+            } else if (opaque_b) {
+                out = solo(b, weight_b[x]);
+            } else {
+                out = backdrop;
+            }
+            const uint8_t is_backdrop = !opaque_a && !opaque_b;
+            for (int k = 0; k < kStep; ++k) {
+                row[x + k] = out;
+                mask[x + k] = is_backdrop;
+            }
         }
-        const uint8_t backdrop = a == kNoPixel && b == kNoPixel;
-        const uint32_t out = (backdrop && fmv_backdrop) ? kStudioBlack : color;
-        row[x] = out;
-        mask[x] = backdrop;
-        if (step == 2) {
-            row[x + 1] = out;
-            mask[x + 1] = backdrop;
-        }
+    };
+    if (step == 2) {
+        run(std::integral_constant<int, 2>{});
+    } else {
+        run(std::integral_constant<int, 1>{});
     }
 }
 
