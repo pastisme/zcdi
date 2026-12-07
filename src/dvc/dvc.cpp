@@ -57,10 +57,13 @@ bool Dvc::tick_field(double refresh_rate_hz) {
         // The latch freed a slot: a waiting push_frame() goes ahead before line 11.
         video_.resume_push(now);
         check_buffer_underflow(video_.queue_depth(), video_.decoder_held_pictures());
-        set_video_frame_ready(video_.width(), video_.height());
-        set_video_display_timecode(video_.presented_timecode());
-        set_video_display_status(video_.presented_video_status());
-        set_video_display_picture_rate(video_.presented_picture_rate_code());
+        set_video_frame_ready({
+            .timecode = video_.presented_timecode(),
+            .video_status = video_.presented_video_status(),
+            .picture_rate_code = uint8_t(video_.presented_picture_rate_code() & 0xff),
+            .width = uint16_t(video_.width()),
+            .height = uint16_t(video_.height()),
+        });
         if (video_.presented_starts_gop()) set_video_gop_start();
         if (video_.presented_starts_sequence()) set_video_sequence_start();
     }

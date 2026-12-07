@@ -59,11 +59,42 @@ TEST_CASE("GEN_SYSCR writes leave dclk bit 21 alone") {
     CHECK(read16(v, kFmvGenSyscrOffset) == 0x1234);
 }
 
-TEST_CASE("GEN_FRAME_RATE reads 1 whatever was written") {
+TEST_CASE("GEN_FRAME_RATE reads 1 until the driver seeds it while playing") {
     Dvc v;
+    v.set_video_standard(VideoStandard::kPal);
     CHECK(read16(v, kFmvFrameRateOffset) == 1);
+    write16(v, kFmvFrameRateOffset, 0x0708);  // decoder not playing: ignored
+    CHECK(read16(v, kFmvFrameRateOffset) == 1);
+
+    write16(v, kFmvSyscmdOffset, kSysCmdDecoderOn);
+    write16(v, kFmvSyscmdOffset, kSysCmdPlay | 1);  // slow motion: ignored
     write16(v, kFmvFrameRateOffset, 0x0708);
     CHECK(read16(v, kFmvFrameRateOffset) == 1);
+
+    write16(v, kFmvSyscmdOffset, kSysCmdPlay);
+    write16(v, kFmvFrameRateOffset, 0x0708);
+    CHECK(read16(v, kFmvFrameRateOffset) == 0x0708);
+    write16(v, kFmvSyscmdOffset, kSysCmdStop);
+    CHECK(read16(v, kFmvFrameRateOffset) == 1);
+}
+
+TEST_CASE("GEN_FRAME_RATE counts down a display period per field, adding a picture period at or below 0") {
+    Dvc v;
+    v.set_video_standard(VideoStandard::kPal);
+    write16(v, kFmvSyscmdOffset, kSysCmdDecoderOn);
+    write16(v, kFmvSyscmdOffset, kSysCmdPlay);
+    set_video_frame_decoded(v, 3);  // 25 Hz: 3600
+    write16(v, kFmvFrameRateOffset, 100);
+    notify_vsync(v);  // not playing yet: holds
+    CHECK(read16(v, kFmvFrameRateOffset) == 100);
+
+    set_playback_active(v, true);
+    notify_vsync(v);
+    CHECK(int16_t(read16(v, kFmvFrameRateOffset)) == 100 - kDisplayRatePal);
+    notify_vsync(v);
+    CHECK(int16_t(read16(v, kFmvFrameRateOffset)) == 100 - 2 * kDisplayRatePal + 3600);
+    notify_vsync(v);
+    CHECK(int16_t(read16(v, kFmvFrameRateOffset)) == 100 - 3 * kDisplayRatePal + 3600);
 }
 
 TEST_CASE("PICRATE reads twice the display rate until a picture is decoded") {
@@ -234,7 +265,11 @@ TEST_CASE("the decoders' results read back: audio header, display size, display 
     set_audio_frame_decoded(v, 0);  // no header: the last one stays
     CHECK(read16(v, at(kFmaAudioHdrL)) == 0x1004);
 
-    set_video_frame_ready(v, 0xfff, 0xfff);  // 11 and 9 bits wide
+    // Shown with its PIC, at the end of vertical blanking.
+    set_video_frame_ready(v, {.width = 0xfff, .height = 0xfff});  // 11 and 9 bits wide
+    fmv(v).selection_.reports_status = true;
+    fmv(v).selection_.start_pending = true;
+    for (int line = 0; line < 26; ++line) v.end_of_line(line, 26, 280);
     CHECK(read16(v, at(kFmvDisplayW)) == 0x7ff);
     CHECK(read16(v, at(kFmvDisplayH)) == 0x1ff);
 

@@ -42,7 +42,7 @@ bool field(Dvc& v, size_t ready = 8) {
 
 // 25 Hz playback, past the start delay: a picture every other field.
 void play(Dvc& v) {
-    write16(v, kFmvSyscmdOffset, 0x1000);
+    write16(v, kFmvSyscmdOffset, zcdi::dvc::vmpeg::kSysCmdDecoderOn);
     set_video_frame_decoded(v, 3);
     write16(v, kFmvSyscmdOffset, kPlay);
     v.tick_cycles(400'000);
@@ -72,19 +72,24 @@ TEST_CASE("a scroll RegsUpd applies at the next vsync, picture or not") {
     CHECK(shown_x(v) == 100);
 }
 
-TEST_CASE("a RegsUpd written after the window started scanning out waits one more picture") {
+TEST_CASE("once a picture was shown, VCUP waits for the picture that takes the update") {
     Dvc v;
     play(v);
     write16(v, kFmvVidcmdOffset, kShow);
     while (!field(v)) {
     }
-    lines(v, 100);  // the window starts on line 26
+    lines(v, 100);  // written after the window started scanning out
+    read16(v, kFmvIsrOffset);  // reading clears the ISR
     regs_upd(v, 100);
-    int pictures = 0;
-    while (pictures < 1) pictures += field(v) ? 1 : 0;
-    CHECK(shown_x(v) == 0);
-    while (pictures < 2) pictures += field(v) ? 1 : 0;
-    CHECK(shown_x(v) == 100);
+    REQUIRE_FALSE(field(v));
+    CHECK((fmv_isr(v) & kIntDcl) != 0);
+    CHECK((fmv_isr(v) & kIntVcup) == 0);
+    REQUIRE(field(v));
+    CHECK(shown_x(v) == 100);  // no extra picture of delay
+    lines(v, kFirstActiveLine - 1);
+    CHECK((fmv_isr(v) & kIntVcup) == 0);
+    lines(v, kFirstActiveLine);  // the picture starts display
+    CHECK((fmv_isr(v) & kIntVcup) != 0);
 }
 
 TEST_CASE("a RegsUpd written before the window applies with the next picture") {
@@ -111,8 +116,17 @@ TEST_CASE("after the last picture a pending RegsUpd applies at vsync") {
     CHECK(shown_x(v) == 100);
 }
 
+TEST_CASE("with the decoder stopped a RegsUpd applies at vsync") {
+    Dvc v;
+    regs_upd(v, 100);
+    field(v, 0);
+    CHECK(vcup_dcl(v));
+    CHECK(shown_x(v) == 100);
+}
+
 TEST_CASE("a scroll RegsUpd in vertical blanking first applies the pending picture update") {
     Dvc v;
+    write16(v, kFmvSyscmdOffset, kStep);  // the decoder is active, no picture yet
     regs_upd(v, 100);
     field(v, 0);  // pending, no picture
     REQUIRE(shown_x(v) == 0);

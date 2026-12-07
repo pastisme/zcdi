@@ -1,6 +1,7 @@
 #include "dvc/dvc.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace zcdi {
 namespace dvc {
@@ -74,10 +75,9 @@ uint16_t Dvc::read_word(uint32_t word_index) const {
         case kFmvGenDecDelay: return 1;
         case kFmvDts: return fmv_dts_register();
         case kFmvPicsInFifo: return fmv_pictures_in_fifo();
-        case kFmvPicRate: // twice the display rate until a picture is decoded
-            return decoder_frameperiod_90khz_ != 0 ? decoder_frameperiod_90khz_ : uint16_t(fmv_display_rate() << 1);
+        case kFmvPicRate: return fmv_picture_rate(); // twice the display rate until a picture is decoded
         case kFmvDisplayRate: return fmv_display_rate();
-        case kFmvFrameRate: return 1; // always allows window updates; writes ignored
+        case kFmvFrameRate: return fmv_frame_rate_programmed_ ? uint16_t(fmv_frame_rate_count_) : 1;
         case kFmvSyscmd: return fmv_system_command_register_;
         case kFmvVidcmd: return fmv_video_command_register_;
         case kFmvStreamNum: return fmv_stream_number_ & 0xf;
@@ -111,7 +111,7 @@ void Dvc::handle_fmv_syscmd_write(uint16_t value) {
     }
     if (value & kSysCmdStep) {
         fmv_dclk_start_video_latched_ = false;
-        player_step_latch_ = true;
+        start_single_step();
     }
     if (value & kSysCmdStop) {
         fmv_playback_active_ = false;
@@ -125,11 +125,13 @@ void Dvc::handle_fmv_syscmd_write(uint16_t value) {
     }
     if (value & kSysCmdDecoderOn) {
         fmv_dsp_enable_ = true;
+        fmv_reset_persistent_storage_ = false;
     }
     if (value & kSysCmdDecoderOff) {
         // The input FIFO, demuxer and frame queue are held in reset.
         reset_fmv_pipeline();
         fmv_dsp_enable_ = false;
+        fmv_reset_persistent_storage_ = true;
         // Also drops the picture held for display.
         decoder_off_pending_ = true;
         fmv_es_has_sequence_header_ = false; // as DvcVideo::decoder_off()
@@ -143,6 +145,13 @@ void Dvc::handle_fmv_syscmd_write(uint16_t value) {
         dma_for_fma_ = false;
         dma_active_ = true;
     }
+    update_frame_rate_programmed();
+}
+
+void Dvc::start_single_step() {
+    player_step_latch_ = true;
+    fmv_decoder_active_ = true;
+    if (fmv_dsp_enable_) ndat_armed_ = true;
 }
 
 void Dvc::reset_fmv_pipeline() {
@@ -167,6 +176,12 @@ void Dvc::reset_fmv_pipeline() {
     fmv_display_video_status_ = 0;
     decoder_frameperiod_90khz_ = 0;
     display_frameperiod_rawhdr_ = 0;
+    ndat_armed_ = false;
+    selection_.picture_seen = false;
+    selection_.primed = false;
+    selection_.scheduled_step = false;
+    selection_.step = false;
+    selection_.reports_status = false;
 }
 
 void Dvc::handle_fmv_vidcmd_write(uint16_t value) {
@@ -176,12 +191,11 @@ void Dvc::handle_fmv_vidcmd_write(uint16_t value) {
         // A scroll update in vertical blanking first applies a pending picture update.
         if ((value & kVidCmdScroll) && in_vertical_blank() && window_update_.next_pending) {
             latched_window_ = window_update_.next;
-            window_update_.deferred_pending = false;
             window_update_.next_pending = false;
+            if (std::exchange(window_update_.ack_pending, false)) fmv_interrupt_status_register_ |= kIntVcup;
         }
         register_update_latch_ = true;
         register_update_scroll_ = (value & kVidCmdScroll) != 0;
-        window_update_.late = fmv_playback_active_ && window_scan_started();
     }
     if (value & kVidCmdHide) fmv_show_on_next_video_frame_ = false;
     if (value & kVidCmdShow) fmv_show_on_next_video_frame_ = true;
@@ -191,7 +205,8 @@ void Dvc::handle_fmv_vidcmd_write(uint16_t value) {
 void Dvc::handle_fmv_gen_dec_cmd_write(uint16_t value) {
     // A 0x22xx command outside pause steps one picture; how real hardware decides this is not known.
     fmv_decoder_command_ = value;
-    if ((value >> 8) == 0x22 && !(fmv_system_command_register_ & kSysCmdPause)) player_step_latch_ = true;
+    if ((value >> 8) == 0x22 && !(fmv_system_command_register_ & kSysCmdPause)) start_single_step();
+    update_frame_rate_programmed();
 }
 
 void Dvc::note_bus_write_access() {
@@ -264,6 +279,12 @@ void Dvc::write_word(uint32_t word_index, uint16_t value, bool completing) {
                 fmv_decoder_command_ = value;
             break;
         case kFmvGenVdiCmd: fmv_video_data_input_command_register_ = value; break;
+        case kFmvFrameRate:
+            if (fmv_frame_rate_countdown_allowed()) {
+                fmv_frame_rate_count_ = int16_t(value);
+                fmv_frame_rate_programmed_ = true;
+            }
+            break;
         case kFmvGenSyscr:
             fmv_dclk_ = (fmv_dclk_ & ~uint32_t(0x7fff << 6)) | (uint32_t(value & 0x7fff) << 6);
             fmv_scr_load_countdown_ = 0; // the driver's value wins
@@ -388,6 +409,8 @@ void Dvc::fmv_es_byte(uint8_t b) {
         case kSequenceEnd: fmv_es_has_sequence_header_ = false; break; // the decoder waits for the next
         case kPictureStart:
             fmv_pictures_received_ = uint8_t((fmv_pictures_received_ + 1) & 0x7f);
+            if (selection_.picture_seen) selection_.primed = true;
+            selection_.picture_seen = true;
             // Without a header the decoder skips it: its DTS goes with it.
             if (fmv_es_has_sequence_header_ && fmv_dts_fifo_.size() < kDtsFifoDepth) {
                 fmv_dts_fifo_.push_back(fmv_next_picture_dts_);

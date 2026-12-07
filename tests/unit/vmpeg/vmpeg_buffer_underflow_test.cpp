@@ -21,6 +21,7 @@ void run_lines(Dvc& v, int from, int to) {
 }
 
 void play(Dvc& v) {
+    write16(v, kFmvSyscmdOffset, kSysCmdDecoderOn);
     set_playback_active(v, true);
     set_video_frame_decoded(v, kRate25);
 }
@@ -85,6 +86,23 @@ TEST_CASE("NDAT is raised once until Clear FIFO or Decoder Off") {
     play(v);
     run_frame_period(v);
     CHECK(ndat_after_show(v, 0, 0, 0));
+}
+
+TEST_CASE("Step arms NDAT and its picture checks it") {
+    Dvc v;
+    write16(v, kFmvSyscmdOffset, kSysCmdDecoderOn);
+    write16(v, kFmvSyscmdOffset, kSysCmdStep);
+    REQUIRE_FALSE(frame_player_field(v, kPalFieldClocks, 1));  // armed at this vsync
+    REQUIRE(frame_player_field(v, kPalFieldClocks, 1));
+    CHECK(ndat_after_show(v, 0, 0, 0));
+}
+
+TEST_CASE("NDAT needs the decoder on") {
+    Dvc v;
+    set_playback_active(v, true);
+    set_video_frame_decoded(v, kRate25);
+    run_frame_period(v);
+    CHECK_FALSE(ndat_after_show(v, 0, 0, 0));
 }
 
 TEST_CASE("a pending NDAT is dropped at the next vsync") {

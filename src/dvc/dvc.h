@@ -21,15 +21,28 @@ struct FmvWindow {
 
 // A RegsUpd taken at vsync, on its way to the latched window.
 struct FmvWindowUpdate {
-    bool late = false; // written after the window started scanning out
-    // A non-scroll update waiting for a picture.
-    FmvWindow next;
+    FmvWindow next; // a non-scroll update waiting for a picture
     bool next_pending = false;
-    bool next_late = false;
-    // A late update, held for the picture after.
-    FmvWindow deferred;
-    bool deferred_pending = false;
+    bool ack_pending = false;
+    bool picture_seen = false;
     bool last_picture_held = false; // EOD shown, no picture follows
+};
+
+struct FmvDisplayStatus {
+    uint32_t timecode = 0;
+    uint8_t video_status = 0;
+    uint8_t picture_rate_code = 0;
+    uint16_t width = 0, height = 0;
+};
+
+struct FmvSelection {
+    bool picture_seen = false;
+    bool primed = false;
+    bool scheduled_step = false;
+    bool step = false;
+    bool reports_status = false;
+    bool start_pending = false;
+    FmvDisplayStatus status;
 };
 
 // What each channel's input turned out to be.
@@ -97,7 +110,8 @@ struct FmvSaveState {
     uint16_t fmv_decoder_command_ = 0; // GEN_DEC_CMD, 0xe04088
     uint16_t fmv_video_data_input_command_register_ = 0; // GEN_VDI_CMD
     uint16_t image_width_ = 0, image_height_ = 0, image_rt_ = 0;
-    bool fmv_decoder_active_ = false; // Play to Stop/Decoder Off
+    bool fmv_decoder_active_ = false; // Play/Step to Stop/Decoder Off
+    bool fmv_reset_persistent_storage_ = false;
     uint16_t display_width_ = 0, display_height_ = 0; // last picture shown
     uint16_t decoder_frameperiod_90khz_ = 0;
     uint8_t display_frameperiod_rawhdr_ = 0; // Pic Rt of the picture shown
@@ -116,8 +130,11 @@ struct FmvSaveState {
     bool player_playback_active_delayed_ = false;
     bool ndat_armed_ = false;
     bool ndat_line_pending_ = false; // NDAT waits for line 11
-    // PIC/GOP/SEQ/EOD/NDAT of the picture selected at vsync, raised when vertical blanking ends.
+    // PIC/GOP/SEQ/EOD of the picture selected at vsync, raised when vertical blanking ends.
     uint16_t fmv_display_events_pending_ = 0;
+    FmvSelection selection_;
+    int16_t fmv_frame_rate_count_ = 1;
+    bool fmv_frame_rate_programmed_ = false;
 
     // FMV program-stream demuxer and the DTS of pictures not yet shown.
     uint8_t fmv_demux_mode_ = kDemuxModeUnknown;
@@ -242,6 +259,16 @@ private:
     uint16_t fmv_display_rate() const {
         return video_standard_ == VideoStandard::kPal ? vmpeg::kDisplayRatePal : vmpeg::kDisplayRateNtsc;
     }
+    uint16_t fmv_picture_rate() const {
+        return decoder_frameperiod_90khz_ != 0 ? decoder_frameperiod_90khz_ : uint16_t(fmv_display_rate() << 1);
+    }
+    bool fmv_frame_rate_countdown_allowed() const {
+        return fmv_decoder_active_ && !fmv_reset_persistent_storage_ && fmv_slow_motion_ == 0;
+    }
+    void update_frame_rate_programmed() {
+        if (!fmv_frame_rate_countdown_allowed()) fmv_frame_rate_programmed_ = false;
+    }
+    void start_single_step();
     uint16_t fmv_pictures_in_fifo() const;
     uint16_t fmv_dts_register() const { return uint16_t(fmv_demuxer_dts_ >> 7) & 0x7fff; }
     // Input FIFO level over kFmvInputFifoFullBytes.
@@ -271,7 +298,7 @@ private:
     // NDAT once per play, before the last picture's PIC.
     void check_buffer_underflow(size_t output_pictures, int decoder_pictures);
     // PIC, raised when vertical blanking ends (end_of_line).
-    void set_video_frame_ready(int width, int height);
+    void set_video_frame_ready(const FmvDisplayStatus& status);
     void set_video_frame_decoded(int picture_rate_code);
     // IMGSZ: the picture shown next, once playing (mv_trigger() NIS timing).
     void set_next_picture(int width, int height, int picture_rate_code);
@@ -285,10 +312,9 @@ private:
     void set_video_display_status(uint8_t status);
     void set_video_display_picture_rate(int picture_rate_code);
     FmvWindow live_window() const;
-    // Takes pending window updates at a picture selected for display, or none.
-    void apply_window_updates(bool picture_selected);
+    void select_picture();
+    void start_picture_display();
     bool in_vertical_blank() const;
-    bool window_scan_started() const;
 
     // fma.cpp: MPEG audio registers, DSP volumes, playback timer, underflow.
     void handle_fma_cmd_write(uint16_t value);

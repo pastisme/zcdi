@@ -1,6 +1,7 @@
 #include "dvc/dvc.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace zcdi {
 namespace dvc {
@@ -28,52 +29,65 @@ void Dvc::notify_vsync() {
     fmv_interrupt_status_register_ |= kIntVsync;
     fmv_line_ = 0;
     ndat_line_pending_ = false;
+    FmvWindowUpdate& w = window_update_;
+    if (!fmv_decoder_active_ || fmv_reset_persistent_storage_) {
+        w.picture_seen = false;
+        w.last_picture_held = false;
+    }
+    update_frame_rate_programmed();
+    if (fmv_frame_rate_programmed_ && fmv_playback_active_) {
+        const int count = fmv_frame_rate_count_;
+        fmv_frame_rate_count_ = int16_t(count - fmv_display_rate() + (count <= 0 ? fmv_picture_rate() : 0));
+    }
+    if (w.next_pending && w.last_picture_held) {
+        latched_window_ = w.next;
+        w.next_pending = false;
+        if (std::exchange(w.ack_pending, false)) fmv_interrupt_status_register_ |= kIntVcup;
+    }
     if (!register_update_latch_) return;
 
-    // Every RegsUpd is taken at vsync, with VCUP and DCL.
     register_update_latch_ = false;
-    fmv_interrupt_status_register_ |= kIntVcup | kIntDcl;
-    if (register_update_scroll_) {
+    fmv_interrupt_status_register_ |= kIntDcl;
+    if (register_update_scroll_ || !fmv_decoder_active_ || w.last_picture_held) {
+        fmv_interrupt_status_register_ |= kIntVcup;
+        w.ack_pending = false;
         latched_window_ = live_window();
-        window_update_.deferred_pending = false;
-        window_update_.next_pending = false;
-        window_update_.next_late = false;
-    } else { // waits for the next picture
-        window_update_.next = live_window();
-        window_update_.next_pending = true;
-        window_update_.next_late = window_update_.late;
+        w.next_pending = false;
+    } else {
+        w.next = live_window();
+        w.next_pending = true;
+        w.ack_pending = w.picture_seen;
+        if (!w.picture_seen) fmv_interrupt_status_register_ |= kIntVcup;
     }
 }
 
-void Dvc::apply_window_updates(bool picture_selected) {
-    // After the last picture, updates go on at vsync: no picture will take them.
-    const bool held = !picture_selected && window_update_.last_picture_held;
-    if (picture_selected || !fmv_decoder_active_) window_update_.last_picture_held = false;
-    if (!picture_selected && !held) return;
-    if (window_update_.deferred_pending) {
-        latched_window_ = window_update_.deferred;
-        window_update_.deferred_pending = false;
+void Dvc::select_picture() {
+    FmvWindowUpdate& w = window_update_;
+    if (fmv_decoder_active_ && !fmv_reset_persistent_storage_) w.picture_seen = true;
+    w.last_picture_held = false;
+    if (w.next_pending) {
+        latched_window_ = w.next;
+        w.next_pending = false;
     }
-    if (window_update_.next_pending) {
-        // Written after the window started scanning out: keep it for the picture after.
-        if (picture_selected && window_update_.next_late) {
-            window_update_.deferred = window_update_.next;
-            window_update_.deferred_pending = true;
-        } else {
-            latched_window_ = window_update_.next;
-        }
-        window_update_.next_pending = false;
-    }
+    selection_.step = selection_.scheduled_step;
+    selection_.reports_status = selection_.primed || selection_.step;
+    selection_.start_pending = true;
+}
+
+void Dvc::start_picture_display() {
+    selection_.start_pending = false;
+    if (std::exchange(window_update_.ack_pending, false)) fmv_interrupt_status_register_ |= kIntVcup;
+    if (!selection_.reports_status) return;
+    const FmvDisplayStatus& s = selection_.status;
+    display_width_ = s.width;
+    display_height_ = s.height;
+    set_video_display_timecode(s.timecode);
+    set_video_display_status(s.video_status);
+    set_video_display_picture_rate(s.picture_rate_code);
 }
 
 bool Dvc::in_vertical_blank() const {
     return fmv_line_ < fmv_first_active_line_ || fmv_line_ >= fmv_first_active_line_ + fmv_active_lines_;
-}
-
-// The window's first line has been drawn this field.
-bool Dvc::window_scan_started() const {
-    return fmv_show_on_next_video_frame_ && !in_vertical_blank() &&
-           fmv_line_ >= fmv_first_active_line_ + int(latched_window_.display_offset_x);
 }
 
 void Dvc::end_of_line(int line, int first_active_line, int active_lines) {
@@ -85,9 +99,12 @@ void Dvc::end_of_line(int line, int first_active_line, int active_lines) {
         fmv_interrupt_status_register_ |= kIntNdat;
     }
     // The picture starts display with the first active line.
-    if (line + 1 == first_active_line && fmv_display_events_pending_ != 0) {
-        fmv_interrupt_status_register_ |= fmv_display_events_pending_;
-        fmv_display_events_pending_ = 0;
+    if (line + 1 == first_active_line && (selection_.start_pending || fmv_display_events_pending_ != 0)) {
+        if (selection_.start_pending) start_picture_display();
+        uint16_t events = std::exchange(fmv_display_events_pending_, 0);
+        if (!selection_.reports_status) events &= uint16_t(~(kIntPic | kIntGop | kIntSeq | kIntEod));
+        if (selection_.step) events &= uint16_t(~kIntEod);
+        fmv_interrupt_status_register_ |= events;
     }
 }
 
@@ -110,16 +127,15 @@ void Dvc::set_next_picture(int width, int height, int picture_rate_code) {
     image_rt_ = uint16_t(picture_rate_code & 0xff);
 }
 
-void Dvc::set_video_frame_ready(int width, int height) {
+void Dvc::set_video_frame_ready(const FmvDisplayStatus& status) {
     fmv_display_events_pending_ |= kIntPic;
-    display_width_ = uint16_t(width);
-    display_height_ = uint16_t(height);
+    selection_.status = status;
 }
 
 void Dvc::set_video_frame_decoded(int picture_rate_code) {
     // 90000 / picture rate, indexed by the sequence header's picture_rate code.
     static constexpr uint16_t kPeriod90khz[16] = {
-        100, 3753, 3750, 3600, 3003, 3000, 1800, 1501, 1500, 100, 100, 100, 100, 100, 100, 100,
+        100, 3754, 3750, 3600, 3003, 3000, 1800, 1502, 1500, 100, 100, 100, 100, 100, 100, 100,
     };
     // The same period in 30 MHz clocks.
     static constexpr uint32_t kPeriod30mhz[16] = {
@@ -134,7 +150,9 @@ void Dvc::set_video_frame_decoded(int picture_rate_code) {
 void Dvc::check_buffer_underflow(size_t output_pictures, int decoder_pictures) {
     // The DTS FIFO holds input + decoder + output, so the input count includes the picture being decoded.
     const int input_pictures = int(fmv_dts_fifo_.size()) - int(output_pictures) - decoder_pictures;
-    if (fmv_playback_active_ && ndat_armed_ && output_pictures <= 1 && decoder_pictures < 2 && input_pictures <= 1) {
+    const bool showing = fmv_playback_active_ || selection_.step;
+    if (fmv_dsp_enable_ && showing && ndat_armed_ && output_pictures <= 1 && decoder_pictures < 2 &&
+        input_pictures <= 1) {
         ndat_armed_ = false;
         ndat_line_pending_ = true;
     }
@@ -208,15 +226,15 @@ bool Dvc::frame_player_field(uint32_t field_clocks, size_t pictures_ready) {
         if (player_step_latch_ && pictures_ready > size_t(show)) {
             player_step_latch_ = false;
             player_latch_pending_ = true;
+            selection_.scheduled_step = true;
         }
     };
-    // Playback starting arms NDAT; nothing disarms it but NDAT.
-    if (fmv_playback_active_ && !player_playback_active_delayed_) ndat_armed_ = true;
+    if (fmv_dsp_enable_ && fmv_playback_active_ && !player_playback_active_delayed_) ndat_armed_ = true;
     if (!fmv_playback_active_) {
         player_frame_cnt_ = 0;
         show = player_latch_pending_ && pictures_ready > 0;
         player_latch_pending_ = false;
-        apply_window_updates(show);
+        if (show) select_picture();
         arm_step();
         return show;
     }
@@ -238,8 +256,9 @@ bool Dvc::frame_player_field(uint32_t field_clocks, size_t pictures_ready) {
             if (top < 1) top = 1;
             if (player_frame_cnt_ < top) break;
             player_frame_cnt_ -= top + 1;
-            if (period <= 1200) continue; // no picture latched at periods this short
+            if (period == 0) continue;
             player_latch_pending_ = true;
+            selection_.scheduled_step = false;
             player_playback_active_delayed_ = true;
             if (pictures_ready == 0) continue; // desync is measured only with a picture waiting
             // dclk at the wrap, player_frame_cnt_ 30 MHz clocks before the field end.
@@ -251,7 +270,7 @@ bool Dvc::frame_player_field(uint32_t field_clocks, size_t pictures_ready) {
         player_latch_pending_ = false;
         show = pictures_ready > 0;
     }
-    apply_window_updates(show);
+    if (show) select_picture();
     arm_step();
     return show;
 }

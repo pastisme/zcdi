@@ -17,7 +17,7 @@ ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(), note_picture_displayed)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(), note_picture_discarded)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, bool() const, audio_dsp_enabled)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(size_t, int), check_buffer_underflow)
-ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(int, int), set_video_frame_ready)
+ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(const zcdi::dvc::FmvDisplayStatus&), set_video_frame_ready)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(int), set_video_frame_decoded)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(int, int, int), set_next_picture)
 ACCESS_PRIVATE_FUN(zcdi::dvc::Dvc, void(), set_video_gop_start)
@@ -73,8 +73,8 @@ inline bool audio_dsp_enabled(Dvc& d) { return call_private::audio_dsp_enabled(d
 inline void check_buffer_underflow(Dvc& d, size_t output_pictures, int decoder_pictures) {
     call_private::check_buffer_underflow(d, output_pictures, decoder_pictures);
 }
-inline void set_video_frame_ready(Dvc& d, int width, int height) {
-    call_private::set_video_frame_ready(d, width, height);
+inline void set_video_frame_ready(Dvc& d, const zcdi::dvc::FmvDisplayStatus& status) {
+    call_private::set_video_frame_ready(d, status);
 }
 inline void set_video_frame_decoded(Dvc& d, int rate_code) { call_private::set_video_frame_decoded(d, rate_code); }
 inline void set_next_picture(Dvc& d, int width, int height, int rate_code) {
