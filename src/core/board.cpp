@@ -26,8 +26,6 @@ bool has_cdi_disc_label(Disc& disc) {
 
 using namespace address_map;
 
-constexpr int kSdramAccessWaitCycles = 2;
-
 // Only the even byte lane of the NVRAM window decodes.
 static_assert(kNvram.size / 2 == chips::Mk48t08::kSize);
 bool decode_nvram_offset(uint32_t offset, uint32_t& tk_off) {
@@ -458,7 +456,15 @@ void Board::set_cpu(MusashiCore* cpu) {
 
 bool Board::cpu_supervisor() const { return cpu_ && cpu_->supervisor(); }
 
-int Board::sdram_wait_cycles(uint32_t a) const { return decode(a).sdram ? kSdramAccessWaitCycles : 0; }
+int Board::access_half_waits(Timing timing, bool write) const {
+    // Fitted to Slamy's CDi_cpu_benchmark on a 210/05 with a VMPEG.
+    switch (timing) {
+        case Timing::kVideoRam: return write ? 5 : mcd212_.display_active() ? 16 : 8;
+        case Timing::kDvcMemory: return 5;
+        case Timing::kSystemRom: return 2;
+        default: return 0;
+    }
+}
 
 } // namespace zcdi
 
@@ -472,6 +478,12 @@ uint32_t cpu_bus_address(const zcdi::Board& board, uint32_t a) {
 } // namespace
 
 namespace zcdi {
+
+// Only for addresses cpu_read_ptr() or cpu_write_ptr() served.
+inline Timing ram_timing(uint32_t a) {
+    if (a < kBios.base) return Timing::kVideoRam;
+    return a < kBios.base + kBios.size ? Timing::kSystemRom : Timing::kDvcMemory;
+}
 
 inline const uint8_t* Board::cpu_read_ptr(uint32_t a, uint32_t size) const {
     if (a + size <= kPlane0.base + kPlane0.size) return &plane0_[a - kPlane0.base];
@@ -502,14 +514,14 @@ unsigned int m68k_read_memory_8(unsigned int addr) {
     if (!board) return 0;
     const uint32_t a = cpu_bus_address(*board, addr);
     if (const uint8_t* p = board->cpu_read_ptr(a, 1)) {
-        m68k_add_wait_cycles(zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), false));
         return p[0];
     }
     if (!board->is_decoded(a)) {
         m68k_pulse_bus_error_at(addr);
         return 0;
     }
-    m68k_add_wait_cycles(board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, false));
     return board->read8(a);
 }
 unsigned int m68k_read_memory_16(unsigned int addr) {
@@ -517,14 +529,14 @@ unsigned int m68k_read_memory_16(unsigned int addr) {
     if (!board) return 0;
     const uint32_t a = cpu_bus_address(*board, addr);
     if (const uint8_t* p = board->cpu_read_ptr(a, 2)) {
-        m68k_add_wait_cycles(zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), false));
         return (unsigned(p[0]) << 8) | p[1];
     }
     if (!board->is_decoded(a)) {
         m68k_pulse_bus_error_at(addr);
         return 0;
     }
-    m68k_add_wait_cycles(board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, false));
     return board->read16(a);
 }
 unsigned int m68k_read_memory_32(unsigned int addr) {
@@ -534,7 +546,8 @@ unsigned int m68k_read_memory_32(unsigned int addr) {
     const uint32_t a2 = cpu_bus_address(*board, addr + 2);
     const uint8_t* hi = board->cpu_read_ptr(a, 2);
     if (const uint8_t* lo = hi ? board->cpu_read_ptr(a2, 2) : nullptr) {
-        m68k_add_wait_cycles(2 * zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), false) +
+                             board->cpu_wait_cycles(zcdi::ram_timing(a2), false));
         return (unsigned(hi[0]) << 24) | (unsigned(hi[1]) << 16) | (unsigned(lo[0]) << 8) | lo[1];
     }
     // Two 16-bit bus cycles, decoded separately: a straddle faults at word 2.
@@ -546,7 +559,7 @@ unsigned int m68k_read_memory_32(unsigned int addr) {
         m68k_pulse_bus_error_at(addr + 2);
         return 0;
     }
-    m68k_add_wait_cycles(2 * board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, false) + board->cpu_wait_cycles(a2, false));
     // Separately normalized, so 0xfffffe wraps to 0 like the 24-bit bus.
     return (uint32_t(board->read16(a)) << 16) | board->read16(a2);
 }
@@ -555,7 +568,7 @@ void m68k_write_memory_8(unsigned int addr, unsigned int v) {
     if (!board) return;
     const uint32_t a = cpu_bus_address(*board, addr);
     if (uint8_t* p = board->cpu_write_ptr(a, 1)) {
-        m68k_add_wait_cycles(zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), true));
         p[0] = uint8_t(v);
         return;
     }
@@ -563,7 +576,7 @@ void m68k_write_memory_8(unsigned int addr, unsigned int v) {
         m68k_pulse_bus_error_at(addr);
         return;
     }
-    m68k_add_wait_cycles(board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, true));
     board->write8(a, uint8_t(v));
 }
 void m68k_write_memory_16(unsigned int addr, unsigned int v) {
@@ -571,7 +584,7 @@ void m68k_write_memory_16(unsigned int addr, unsigned int v) {
     if (!board) return;
     const uint32_t a = cpu_bus_address(*board, addr);
     if (uint8_t* p = board->cpu_write_ptr(a, 2)) {
-        m68k_add_wait_cycles(zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), true));
         p[0] = uint8_t(v >> 8);
         p[1] = uint8_t(v);
         return;
@@ -580,7 +593,7 @@ void m68k_write_memory_16(unsigned int addr, unsigned int v) {
         m68k_pulse_bus_error_at(addr);
         return;
     }
-    m68k_add_wait_cycles(board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, true));
     board->write16(a, uint16_t(v));
 }
 void m68k_write_memory_32(unsigned int addr, unsigned int v) {
@@ -590,7 +603,8 @@ void m68k_write_memory_32(unsigned int addr, unsigned int v) {
     const uint32_t a2 = cpu_bus_address(*board, addr + 2);
     uint8_t* hi = board->cpu_write_ptr(a, 2);
     if (uint8_t* lo = hi ? board->cpu_write_ptr(a2, 2) : nullptr) {
-        m68k_add_wait_cycles(2 * zcdi::kSdramAccessWaitCycles);
+        m68k_add_wait_cycles(board->cpu_wait_cycles(zcdi::ram_timing(a), true) +
+                             board->cpu_wait_cycles(zcdi::ram_timing(a2), true));
         hi[0] = uint8_t(v >> 24);
         hi[1] = uint8_t(v >> 16);
         lo[0] = uint8_t(v >> 8);
@@ -606,7 +620,7 @@ void m68k_write_memory_32(unsigned int addr, unsigned int v) {
         m68k_pulse_bus_error_at(addr + 2);
         return;
     }
-    m68k_add_wait_cycles(2 * board->sdram_wait_cycles(a));
+    m68k_add_wait_cycles(board->cpu_wait_cycles(a, true) + board->cpu_wait_cycles(a2, true));
     board->write16(a, uint16_t(v >> 16));
     board->write16(a2, uint16_t(v));
 }

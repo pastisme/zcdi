@@ -46,7 +46,7 @@ constexpr Range kDvcDecodeRam{0xe80000, 0x080000}; // hidden until the firmware 
 constexpr Range kPlayCdiOverlay{0xf00000, 0x010000}; // the Auto Play overlay ROM
 constexpr Range kScc{0x80000000, 0x80000000}; // on-chip, supervisor only
 
-// Lookup order; `sdram` adds the SDRAM access wait states.
+// Lookup order; `timing` sets the CPU's wait cycles.
 
 enum class Region : uint8_t {
     kNone,
@@ -67,28 +67,29 @@ enum class Region : uint8_t {
     kScc,
     kDvcRegs,
 };
+enum class Timing : uint8_t { kNoWait, kVideoRam, kDvcMemory, kSystemRom };
 struct MapEntry {
     Range range;
     Region region;
-    bool sdram;
+    Timing timing;
 };
 constexpr MapEntry kMap[] = {
-    {kPlane0, Region::kPlane0, true},
-    {kPlane1, Region::kPlane1, true},
-    {kBios, Region::kBios, true},
-    {kExtraRam, Region::kExtraRam, false},
-    {kNvram, Region::kNvram, false},
-    {kCdicRam, Region::kCdicRam, false},
-    {kDvcCartRam, Region::kDvcCartRam, true},
-    {kDvcCartRom, Region::kDvcCartRom, true},
-    {kDvcDecodeRam, Region::kDvcDecodeRam, true},
-    {kPlayCdiOverlay, Region::kPlayCdiOverlay, false},
-    {kCdicRegs, Region::kCdicRegs, false},
-    {kSlave, Region::kSlave, false},
-    {kMcd212, Region::kMcd212, false},
-    {kSlaveNvramGap, Region::kSlaveNvramGap, false},
-    {kScc, Region::kScc, false},
-    {kDvcRegs, Region::kDvcRegs, false},
+    {kPlane0, Region::kPlane0, Timing::kVideoRam},
+    {kPlane1, Region::kPlane1, Timing::kVideoRam},
+    {kBios, Region::kBios, Timing::kSystemRom},
+    {kExtraRam, Region::kExtraRam, Timing::kNoWait},
+    {kNvram, Region::kNvram, Timing::kNoWait},
+    {kCdicRam, Region::kCdicRam, Timing::kNoWait},
+    {kDvcCartRam, Region::kDvcCartRam, Timing::kDvcMemory},
+    {kDvcCartRom, Region::kDvcCartRom, Timing::kDvcMemory},
+    {kDvcDecodeRam, Region::kDvcDecodeRam, Timing::kDvcMemory},
+    {kPlayCdiOverlay, Region::kPlayCdiOverlay, Timing::kNoWait},
+    {kCdicRegs, Region::kCdicRegs, Timing::kNoWait},
+    {kSlave, Region::kSlave, Timing::kNoWait},
+    {kMcd212, Region::kMcd212, Timing::kNoWait},
+    {kSlaveNvramGap, Region::kSlaveNvramGap, Timing::kNoWait},
+    {kScc, Region::kScc, Timing::kNoWait},
+    {kDvcRegs, Region::kDvcRegs, Timing::kNoWait},
 };
 
 constexpr bool map_has_no_overlaps() {
@@ -102,11 +103,11 @@ static_assert(map_has_no_overlaps());
 struct Decoded {
     Region region = Region::kNone;
     uint32_t offset = 0; // from the region's base
-    bool sdram = false;
+    Timing timing = Timing::kNoWait;
 };
 constexpr Decoded decode(uint32_t a) {
     for (const MapEntry& e : kMap)
-        if (e.range.contains(a)) return {e.region, a - e.range.base, e.sdram};
+        if (e.range.contains(a)) return {e.region, a - e.range.base, e.timing};
     return {};
 }
 
@@ -123,9 +124,11 @@ struct BoardSaveState {
     // Which device's request holds IN4 (an SR latch on the board).
     enum class In4Owner { kIdle, kCdic, kVmpeg } in4_owner_ = In4Owner::kIdle;
     bool last_reset_by_slave_ = false;
+    uint8_t half_wait_carry_ = 0;
 
     bool state_valid() const {
-        return in4_owner_ == In4Owner::kIdle || in4_owner_ == In4Owner::kCdic || in4_owner_ == In4Owner::kVmpeg;
+        return (in4_owner_ == In4Owner::kIdle || in4_owner_ == In4Owner::kCdic || in4_owner_ == In4Owner::kVmpeg) &&
+               half_wait_carry_ <= 1;
     }
 };
 
@@ -224,8 +227,14 @@ public:
     inline const uint8_t* cpu_read_ptr(uint32_t a, uint32_t size) const;
     inline uint8_t* cpu_write_ptr(uint32_t a, uint32_t size);
 
-    // Wait cycles per CPU access to RAM, ROM and DVC memory, else 0.
-    int sdram_wait_cycles(uint32_t a) const;
+    // Half wait cycles of a CPU access, without charging them.
+    int access_half_waits(address_map::Timing timing, bool write) const;
+    int cpu_wait_cycles(address_map::Timing timing, bool write) {
+        const int half = half_wait_carry_ + access_half_waits(timing, write);
+        half_wait_carry_ = uint8_t(half & 1);
+        return half >> 1;
+    }
+    int cpu_wait_cycles(uint32_t a, bool write) { return cpu_wait_cycles(address_map::decode(a).timing, write); }
 
     // SR.S of the attached CPU; false without one.
     bool cpu_supervisor() const;

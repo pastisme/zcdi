@@ -8,8 +8,9 @@
 using zcdi_test::CpuFixture;
 
 namespace {
-// Costs include Board::sdram_wait_cycles() per bus access, queried live. The
-// first run() after reset() also charges the reset-vector fetch.
+using zcdi::address_map::Timing;
+
+// The first run() after reset() also charges the reset-vector fetch.
 int cycles_of_first_instruction(CpuFixture& f, uint16_t opcode) {
     f.code({opcode});
     f.cpu.reset();
@@ -20,41 +21,46 @@ int cycles_of_first_instruction(CpuFixture& f, uint16_t opcode) {
 
 TEST_SUITE("cpu") {
 
+// The fixture's code and stack are in video RAM, outside the display: 4 waits per read.
 TEST_CASE("MOVEQ takes 7 cycles") {
     CpuFixture f;
-    CHECK(cycles_of_first_instruction(f, 0x7005) == 7 + f.board.sdram_wait_cycles(CpuFixture::kCodePc));  // MOVEQ #5,D0
+    CHECK(cycles_of_first_instruction(f, 0x7005) == 7 + 4);  // MOVEQ #5,D0
     CHECK(f.cpu.d(0) == 5);
 }
 
 TEST_CASE("taken BRA.S takes 13 cycles") {
     CpuFixture f;
-    CHECK(cycles_of_first_instruction(f, 0x60fe) == 13 + f.board.sdram_wait_cycles(CpuFixture::kCodePc));
+    CHECK(cycles_of_first_instruction(f, 0x60fe) == 13 + 4);
 }
 
 TEST_CASE("BSR.S takes 17 cycles") {
     CpuFixture f;
-    // The return address is pushed at initial SSP - 4.
-    CHECK(cycles_of_first_instruction(f, 0x6102) ==
-          17 + f.board.sdram_wait_cycles(CpuFixture::kCodePc) +
-              2 * f.board.sdram_wait_cycles(CpuFixture::kInitialSsp - 4));
+    // The return address is two word writes, 2.5 waits each.
+    CHECK(cycles_of_first_instruction(f, 0x6102) == 17 + 4 + 5);
 }
 
-// 2 is what The 7th Guest needs: with 0 the chessboard races the disc and the
-// title reboots to the BIOS, with 1 the crypt after the maze hangs. The real
-// player's count is unmeasured.
-TEST_CASE("an SDRAM access costs 2 wait cycles, a chip access none") {
+TEST_CASE("wait cycles per access follow the memory and the display") {
     using namespace zcdi::address_map;
     CpuFixture f;
-    for (uint32_t a : {kPlane0.base, kPlane1.base, kBios.base, kDvcCartRam.base, kDvcCartRom.base, kDvcDecodeRam.base}) {
-        CAPTURE(a);
-        CHECK(f.board.sdram_wait_cycles(a) == 2);
-    }
+    CHECK(f.board.access_half_waits(Timing::kVideoRam, false) == 8);
+    CHECK(f.board.access_half_waits(Timing::kVideoRam, true) == 5);
+    CHECK(f.board.access_half_waits(Timing::kDvcMemory, false) == 5);
+    CHECK(f.board.access_half_waits(Timing::kDvcMemory, true) == 5);
+    CHECK(f.board.access_half_waits(Timing::kSystemRom, false) == 2);
+    for (uint32_t a : {kPlane0.base, kPlane1.base}) CHECK(decode(a).timing == Timing::kVideoRam);
+    CHECK(decode(kBios.base).timing == Timing::kSystemRom);
+    for (uint32_t a : {kDvcCartRam.base, kDvcCartRom.base, kDvcDecodeRam.base}) CHECK(decode(a).timing == Timing::kDvcMemory);
     for (uint32_t a : {kExtraRam.base, kNvram.base, kCdicRam.base, kCdicRegs.base, kSlave.base, kMcd212.base}) {
         CAPTURE(a);
-        CHECK(f.board.sdram_wait_cycles(a) == 0);
+        CHECK(decode(a).timing == Timing::kNoWait);
     }
-    // The CPU's direct path to RAM charges the same: MOVEQ is one fetch.
-    CHECK(cycles_of_first_instruction(f, 0x7005) == 7 + 2);
+}
+
+TEST_CASE("half wait cycles carry over to the next access") {
+    CpuFixture f;
+    CHECK(f.board.cpu_wait_cycles(Timing::kDvcMemory, false) == 2);
+    CHECK(f.board.cpu_wait_cycles(Timing::kDvcMemory, false) == 3);
+    CHECK(f.board.cpu_wait_cycles(Timing::kSystemRom, false) == 1);
 }
 
 }  // TEST_SUITE

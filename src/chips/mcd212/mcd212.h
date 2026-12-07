@@ -275,6 +275,7 @@ public:
     void end_field();
 
     bool irq1_asserted() const { return irq1_; }
+    bool display_active() const { return (csr1r_ & mcd212::kCsr1rDa) != 0; }
     // For debuggers (MachineInspector).
     const Mcd212SaveState& state() const { return *this; }
     // The field line shown as framebuffer row 0; set by begin_field().
