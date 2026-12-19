@@ -86,6 +86,7 @@ private:
     DeviceId id_;
     Input input_{};
     bool input_consumed_ = false;
+    bool do_poll_ = true;
 };
 
 } // namespace zcdi

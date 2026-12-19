@@ -38,7 +38,7 @@ TEST_CASE("an idle device reads its input every frame, moving or not") {
     frames_read(*m, 10);  // power-on delay, ID, first packet
     CHECK(frames_read(*m, 20) == 20);
     // A 3-byte packet takes 25 ms: a 20 ms frame spent sending reads nothing.
-    CHECK(frames_read(*m, 20, {.right = true}) == 16);
+    CHECK(frames_read(*m, 20, {.right = true}) == 17);
 }
 
 TEST_CASE("a device held by RTS is not read") {

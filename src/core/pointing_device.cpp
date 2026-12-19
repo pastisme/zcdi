@@ -22,6 +22,7 @@ void PointingDevice::state_io(T& archive) {
     archive.begin_section(state_tag("PDEV"));
     archive.io_struct(static_cast<PointingDeviceSaveState&>(*this));
     archive.end_section();
+    do_poll_ = true;
 }
 ZCDI_STATE_IO_INSTANTIATE(PointingDevice);
 
@@ -33,6 +34,7 @@ bool PointingDeviceSaveState::state_valid() const {
 
 void PointingDevice::set_input(const Input& input) {
     input_ = input;
+    do_poll_ = true;
     // 13-bit accumulators.
     mouse_acc_x_ = std::clamp(mouse_acc_x_ + input.mouse_dx, -4096, 4095);
     mouse_acc_y_ = std::clamp(mouse_acc_y_ + input.mouse_dy, -4096, 4095);
@@ -117,17 +119,29 @@ int PointingDevice::tick(int cpu_cycles, bool rts_negated) {
     }
     cycles_to_next_ -= cpu_cycles;
     if (cycles_to_next_ > 0) return -1;
+    if (state_ == kIdle && !do_poll_) {
+        cycles_to_next_ = 0;
+        return -1;
+    }
     cycles_to_next_ += kCyclesPerByte;
 
     if (state_ == kSendId) {
         state_ = kIdle;
         initial_packet_ = true;
+        do_poll_ = true;
         return uint8_t(id_) | 0x80;
     }
     if (state_ == kIdle) prepare_packet();
-    if (state_ != kSending) return -1;
+    if (state_ != kSending) {
+        cycles_to_next_ = 0;
+        do_poll_ = false;
+        return -1;
+    }
     const uint8_t b = packet_[packet_pos_++];
-    if (packet_pos_ == packet_len_) state_ = kIdle;
+    if (packet_pos_ == packet_len_) {
+        state_ = kIdle;
+        do_poll_ = true;
+    }
     return b | 0x80;
 }
 

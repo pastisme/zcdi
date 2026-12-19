@@ -64,6 +64,15 @@ TEST_CASE("a pad sends while held and once when it stops") {
     CHECK(run(p, 6).empty());
 }
 
+TEST_CASE("an idle device starts a packet at the next tick, not the next byte slot") {
+    PointingDevice p(DeviceId::kManeuvering);
+    identify(p);
+    REQUIRE(run(p, 2).empty());
+    p.set_input({.button1 = true});
+    CHECK(p.tick(kChunk, false) == 0xe0);
+    CHECK(run(p, 2) == std::vector<int>{0x80, 0x80});
+}
+
 TEST_CASE("a mouse sends its motion saturated to 127, the rest in the next packet") {
     PointingDevice p(DeviceId::kRelative);
     identify(p);
