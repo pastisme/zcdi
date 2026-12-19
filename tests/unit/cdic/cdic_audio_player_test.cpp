@@ -117,6 +117,19 @@ TEST_CASE("clearing bit 11 finishes the buffer, or aborts it with ACHAN set") {
     }
 }
 
+TEST_CASE("a reserved coding plays silent for its length and raises ABUF") {
+    Cdic cdic;
+    fill_buffer(cdic, kBuffer0, 0x08);  // reserved rate, Level B mono length: 8 ticks
+    fill_buffer(cdic, kBuffer1, kStereoLevelB);
+    write_reg16(cdic, kAudctl, 0x0800);
+    ticks(cdic, 7);  // the first call also starts it
+    CHECK(cdic.drain_audio().empty());
+    CHECK((read_reg16(cdic, kAbuf) & 0x8000) == 0);
+    ticks(cdic, 1);  // buffer 0 done, buffer 1 starts
+    CHECK((read_reg16(cdic, kAbuf) & 0x8000) != 0);
+    CHECK_FALSE(cdic.drain_audio().empty());
+}
+
 TEST_CASE("Play CDDA stores every sector, alternating CD-DA buffers") {
     zcdi_test::CdicRig rig(std::vector<uint8_t>(40, 0));
     set_time(rig.cdic, 0);

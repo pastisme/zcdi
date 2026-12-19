@@ -92,25 +92,12 @@ int cdic_lba_from_time(uint32_t time) {
     return lba;
 }
 
-// 0 = reserved, poll again next tick.
+// Reserved codings get the RTL's lengths and play silent.
 int get_sector_count_for_coding(uint8_t coding) {
     int count = 2;
-    switch ((coding >> 4) & 3) { // bits per sample
-        case 0: count *= 2; break; // 4-bit (Level B/C): twice as many samples fit
-        case 1: break; // 8-bit (Level A)
-        default: return 0; // 16-bit/MPEG: unsupported
-    }
-    switch ((coding >> 2) & 3) { // sample rate
-        case 0: break; // 37.8kHz
-        case 1: count *= 2; break; // 18.9kHz: half-rate, twice the duration
-        case 2: return 0; // reserved
-        case 3: break; // 44.1kHz slot: not an ADPCM rate, a no-op
-    }
-    switch (coding & 3) { // channels
-        case 0: count *= 2; break; // mono: half the data cost per sample-time
-        case 1: break; // stereo
-        default: return 0; // reserved/MPEG
-    }
+    if (((coding >> 4) & 3) != 1) count *= 2; // 4 bits: twice the samples of 8
+    if (((coding >> 2) & 3) == 1) count *= 2; // 18.9 kHz
+    if ((coding & 3) != 1) count *= 2; // mono
     return count;
 }
 } // namespace

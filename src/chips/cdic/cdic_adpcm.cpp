@@ -31,9 +31,10 @@ constexpr int kGroupSize = 128;
 constexpr int kGroupsPerSector = 18;
 constexpr int kSamplesPerUnit = 28;
 
-// Sound parameter bytes per sound unit, Green Book Figure IV.9.
-constexpr int kHeaderOffsetCh0[4] = {0, 2, 8, 10};
-constexpr int kHeaderOffsetCh1[4] = {1, 3, 9, 11};
+// Sound parameter bytes per sound unit, Green Book Figure IV.9. Each is
+// stored twice; the second copy is read, as CDi_MiSTer's audiodecoder.sv does.
+constexpr int kHeaderOffsetCh0[4] = {4, 6, 12, 14};
+constexpr int kHeaderOffsetCh1[4] = {5, 7, 13, 15};
 
 // Green Book Figure IV.10. Each channel finishes a block before the next (history order).
 void decode_group_4bit_stereo(const uint8_t* group, History hist[2], std::vector<int16_t>& out) {
@@ -70,8 +71,8 @@ void decode_group_4bit_mono(const uint8_t* group, History& hist, std::vector<int
     }
 }
 
-// Green Book Figure IV.7.
-constexpr int kHeaderOffsetLevelA[4] = {0, 1, 2, 3};
+// Green Book Figure IV.7. Stored four times; the last copy is read, as in CDi_MiSTer.
+constexpr int kHeaderOffsetLevelA[4] = {12, 13, 14, 15};
 
 // Green Book IV.3.5, Figure IV.8: left SU0/SU2, right SU1/SU3.
 void decode_group_8bit_stereo(const uint8_t* group, History hist[2], std::vector<int16_t>& out) {

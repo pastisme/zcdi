@@ -98,6 +98,19 @@ TEST_CASE("Level A stereo: units 0 and 2 are left, 1 and 3 right") {
     CHECK(out[2 * kSamplesPerUnit + 1] == 0x0400);
 }
 
+// Each parameter is stored more than once; CDi_MiSTer reads the later copy.
+TEST_CASE("the later copy of each sound parameter is used") {
+    Sector level_a;
+    level_a.level_a(0, 0, 0) = 0x12;
+    for (int i = 0; i < 12; ++i) level_a.data[i] = 0x04;  // copies 1-3: range 4
+    CHECK(decode(level_a, kLevelAMono)[0] == 0x1200);   // copy 4: range 0
+
+    Sector level_b;
+    level_b.data[16] = 0x01;  // unit 0 (left), first sample
+    for (int i : {0, 1, 2, 3, 8, 9, 10, 11}) level_b.data[i] = 0x04;  // first copies: range 4
+    CHECK(decode(level_b, kLevelBStereo)[0] == 0x1000);
+}
+
 // Green Book Figure IV.15: filter 1 adds 0.9375 (60/64) of the previous sample.
 TEST_CASE("filter 1 adds 60/64 of the previous sample, and the sum saturates") {
     Sector sector(0x10);
