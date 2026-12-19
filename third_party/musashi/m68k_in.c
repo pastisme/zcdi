@@ -4397,6 +4397,7 @@ M68KMAKE_OP(divs, 16, ., d)
 			return;
 		}
 		FLAG_V = VFLAG_SET;
+		FLAG_C = CFLAG_CLEAR;
 		return;
 	}
 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
@@ -4435,6 +4436,7 @@ M68KMAKE_OP(divs, 16, ., .)
 			return;
 		}
 		FLAG_V = VFLAG_SET;
+		FLAG_C = CFLAG_CLEAR;
 		return;
 	}
 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
@@ -4461,6 +4463,7 @@ M68KMAKE_OP(divu, 16, ., d)
 			return;
 		}
 		FLAG_V = VFLAG_SET;
+		FLAG_C = CFLAG_CLEAR;
 		return;
 	}
 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);
@@ -4487,6 +4490,7 @@ M68KMAKE_OP(divu, 16, ., .)
 			return;
 		}
 		FLAG_V = VFLAG_SET;
+		FLAG_C = CFLAG_CLEAR;
 		return;
 	}
 	m68ki_exception_trap(EXCEPTION_ZERO_DIVIDE);

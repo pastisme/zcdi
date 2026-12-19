@@ -12,6 +12,7 @@ The last step fills the SCC68070 cycle column (index 5) of the new `m68kops.c` w
 ## Local modifications
 
 - **`MOVE from SR` is unprivileged on `CPU_TYPE_SCC070`** (`m68k_in.c`). The SCC68070 is 68000 code compatible, and CD-i titles run this instruction in user mode.
+- **DIVU/DIVS overflow clears C** (`m68k_in.c`), as the 68000 manual says. Upstream sets V and leaves C as it was.
 - **SCC68070 bus and address error frame** (`m68kcpu.h`). `m68ki_stack_frame_1111()` is ported from MAME. It produces the 17-word Format 15 frame with the fault address.
 - **SCC68070 cycle timing:**
   - `m68k_in.c` and `m68kmake.c` have a 6th CPU type column; `CPU_TYPE_SCC070` is last in the enum.
