@@ -50,7 +50,7 @@ TEST_CASE("wait cycles per access follow the memory and the display") {
     for (uint32_t a : {kPlane0.base, kPlane1.base}) CHECK(decode(a).timing == Timing::kVideoRam);
     CHECK(decode(kBios.base).timing == Timing::kSystemRom);
     for (uint32_t a : {kDvcCartRam.base, kDvcCartRom.base, kDvcDecodeRam.base}) CHECK(decode(a).timing == Timing::kDvcMemory);
-    for (uint32_t a : {kExtraRam.base, kNvram.base, kCdicRam.base, kCdicRegs.base, kSlave.base, kMcd212.base}) {
+    for (uint32_t a : {kNvram.base, kCdicRam.base, kCdicRegs.base, kSlave.base, kMcd212.base}) {
         CAPTURE(a);
         CHECK(decode(a).timing == Timing::kNoWait);
     }

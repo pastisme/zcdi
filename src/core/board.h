@@ -37,7 +37,6 @@ constexpr Range kSlaveNvramGap{0x318000, 0x008000};
 constexpr Range kNvram{0x320000, 0x004000}; // MK48T08 timekeeper, even bytes
 constexpr Range kBios{0x400000, 0x080000};
 constexpr Range kMcd212{0x4fffe0, 0x000020};
-constexpr Range kExtraRam{0x500000, 0x080000}; // additional system RAM
 // Faults without a cartridge, so the OS-9 RAM probe never pools it.
 constexpr Range kDvcCartRam{0xd00000, 0x100000};
 constexpr Range kDvcRegs{0xe00000, 0x040000};
@@ -53,7 +52,6 @@ enum class Region : uint8_t {
     kPlane0,
     kPlane1,
     kBios,
-    kExtraRam,
     kNvram,
     kCdicRam,
     kDvcCartRam,
@@ -77,7 +75,6 @@ constexpr MapEntry kMap[] = {
     {kPlane0, Region::kPlane0, Timing::kVideoRam},
     {kPlane1, Region::kPlane1, Timing::kVideoRam},
     {kBios, Region::kBios, Timing::kSystemRom},
-    {kExtraRam, Region::kExtraRam, Timing::kNoWait},
     {kNvram, Region::kNvram, Timing::kNoWait},
     {kCdicRam, Region::kCdicRam, Timing::kNoWait},
     {kDvcCartRam, Region::kDvcCartRam, Timing::kDvcMemory},
@@ -289,7 +286,6 @@ private:
 
     std::vector<uint8_t> plane0_; // 0x000000-0x07ffff: video plane 0 DRAM
     std::vector<uint8_t> plane1_; // 0x200000-0x27ffff: video plane 1 DRAM
-    std::vector<uint8_t> extra_ram_; // 0x500000-0x57ffff: additional system RAM
     std::vector<uint8_t> dvc_ram_; // 0xd00000-0xdfffff: DVC cartridge RAM (cartridge only)
     std::vector<uint8_t> dvc_rom_; // 0xe40000-0xe7ffff: DVC cartridge ROM (vmpega.rom)
     bool dvc_cart_present() const { return !dvc_rom_.empty(); }

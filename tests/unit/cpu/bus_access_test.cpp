@@ -14,7 +14,7 @@ using namespace zcdi::chips::scc68070;
 namespace {
 
 constexpr uint32_t kMac = kDmaBase + kDmaMac, kMtc = kDmaBase + kDmaMtc, kOcr = kDmaBase + kDmaOcr + 1;
-constexpr uint32_t kUndecoded = 0x00600000;  // between extra RAM and the DVC cartridge
+constexpr uint32_t kUndecoded = 0x00600000;  // bus_err_ram_area2, below the DVC cartridge
 constexpr uint16_t kJmpAbs = 0x4ef9;
 
 }  // namespace
@@ -59,7 +59,7 @@ TEST_CASE("every access width bus-errors at an undecoded address") {
 
 // Two 16-bit bus cycles, decoded one at a time, as reads do.
 TEST_CASE("a long write straddling into an undecoded range faults on its second half") {
-    constexpr uint32_t kStraddle = 0x0057fffe;  // the last word of extra RAM
+    constexpr uint32_t kStraddle = 0x0027fffe;  // the last word of plane 1
     CpuFixture f;
     f.park_vector(CpuFixture::kBusErrorVector);
     f.code({0x203c, 0x1234, 0x5678,  // MOVE.L #$12345678,D0

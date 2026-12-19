@@ -39,7 +39,6 @@ bool decode_nvram_offset(uint32_t offset, uint32_t& tk_off) {
 Board::Board()
     : plane0_(kPlane0.size, 0),
       plane1_(kPlane1.size, 0),
-      extra_ram_(kExtraRam.size, 0),
       dvc_ram_(kDvcCartRam.size, 0),
       dvc_decode_ram_(kDvcDecodeRam.size, 0) {}
 
@@ -140,7 +139,6 @@ template <class T>
 void Board::ram_state_io(T& archive) {
     archive.io_fixed(plane0_);
     archive.io_fixed(plane1_);
-    archive.io_fixed(extra_ram_);
     // identity_io() has matched the cartridge already.
     if (dvc_cart_present()) archive.io_fixed(dvc_ram_);
     archive.io_fixed(dvc_decode_ram_);
@@ -338,7 +336,6 @@ bool Board::plain_byte(const Decoded& d, uint8_t& v) const {
         case Region::kPlane0: v = plane0_[d.offset]; return true;
         case Region::kPlane1: v = plane1_[d.offset]; return true;
         case Region::kBios: v = d.offset < rom_.size() ? rom_[d.offset] : 0; return true;
-        case Region::kExtraRam: v = extra_ram_[d.offset]; return true;
         case Region::kNvram: {
             uint32_t tk_off = 0;
             v = decode_nvram_offset(d.offset, tk_off) ? nvram_.read(tk_off) : 0xff;
@@ -390,7 +387,6 @@ void Board::write8(uint32_t a, uint8_t v) {
     switch (d.region) {
         case Region::kPlane0: plane0_[d.offset] = v; break;
         case Region::kPlane1: plane1_[d.offset] = v; break;
-        case Region::kExtraRam: extra_ram_[d.offset] = v; break;
         case Region::kNvram: {
             uint32_t tk_off = 0;
             if (decode_nvram_offset(d.offset, tk_off)) nvram_.write(tk_off, v);
@@ -441,7 +437,6 @@ bool Board::is_decoded(uint32_t a) const {
         case Region::kDvcDecodeRam: return dvc_.mpeg_ram_enabled();
         // The whole window, not just the overlay's bytes.
         case Region::kPlayCdiOverlay: return playcdi_overlay_active();
-        // Real hardware may bus-error in the extra RAM; kept decoded until a title needs that.
         default: return true;
     }
 }

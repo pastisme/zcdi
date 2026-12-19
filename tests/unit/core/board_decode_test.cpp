@@ -16,8 +16,8 @@ using zcdi_test::lo16;
 
 TEST_SUITE("core") {
 
-// Overlay off, with a DVC cartridge. Not checked: 0x500000-0x57ffff and some
-// holes, which zcdi keeps decoded.
+// Overlay off, with a DVC cartridge. Not checked: holes the RTL leaves
+// undecoded without a bus error, which zcdi faults.
 TEST_CASE("bus-error ranges at their edges") {
     struct Probe {
         uint32_t addr;
@@ -25,7 +25,7 @@ TEST_CASE("bus-error ranges at their edges") {
     };
     const Probe probes[] = {
         {0x07ffff, true},  {0x080000, false}, {0x1fffff, false}, {0x200000, true},   // area1
-        {0x4fffff, true},  {0x580000, false}, {0xcfffff, false}, {0xd00000, true},   // area2
+        {0x4fffff, true},  {0x500000, false}, {0xcfffff, false}, {0xd00000, true},   // area2
         {0xe00000, true},  {0xe7ffff, true},                                         // DVC regs, ROM
         {0xf00000, false}, {0xf0ffff, false},                                        // area4
         {0xf10000, false}, {0xffffff, false},                                        // area3
@@ -66,7 +66,6 @@ TEST_CASE("the DVC cartridge RAM exists only with a cartridge") {
 TEST_CASE("the DVC decode-RAM gap opens after 64 VMPEG register writes") {
     constexpr uint32_t kDvcRegBase = zcdi::address_map::kDvcRegs.base;
     constexpr uint32_t kDvcDecodeRamBase = zcdi::address_map::kDvcDecodeRam.base;
-    constexpr uint32_t kExtraBase = zcdi::address_map::kExtraRam.base;
 
     CpuFixture f;
     Board& board = f.board;
@@ -74,8 +73,6 @@ TEST_CASE("the DVC decode-RAM gap opens after 64 VMPEG register writes") {
     // Before the gate it faults, which the boot RAM probe relies on.
     CHECK(!board.is_decoded(kDvcDecodeRamBase));
     CHECK(!board.is_decoded(kDvcDecodeRamBase + 0x1000));
-    // kExtraBase is not tied to the gate.
-    CHECK(board.is_decoded(kExtraBase));
 
     // Completing writes to the VMPEG window (Dvc::note_bus_write_access).
     for (int i = 0; i < 64; ++i) board.write8(kDvcRegBase + 1, 0);
@@ -83,7 +80,6 @@ TEST_CASE("the DVC decode-RAM gap opens after 64 VMPEG register writes") {
     // After it, vmpega.rom's accesses must not fault.
     CHECK(board.is_decoded(kDvcDecodeRamBase));
     CHECK(board.is_decoded(kDvcDecodeRamBase + 0x1000));
-    CHECK(board.is_decoded(kExtraBase));
 }
 
 // kDvcCartRomBase (0xe40000) ends where the gated kDvcDecodeRamBase begins.
