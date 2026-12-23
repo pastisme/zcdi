@@ -2,6 +2,7 @@
 /build/
 /build[-_]*/
 /debugger/build/
+/debugger/build[-_]*/
 /out/
 *.o
 *.a
