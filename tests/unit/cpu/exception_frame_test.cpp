@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <cstdint>
+#include <initializer_list>
 
 #include "support/cpu_fixture.h"
 
@@ -35,6 +36,30 @@ TEST_CASE("an address error pushes a Format 15 frame with the fault address") {
 
     // The odd address that was jumped to.
     CHECK(f.frame_fault_address() == kOddTarget);
+}
+
+TEST_CASE("CHK, TRAPV and divide by zero push a short format 0 frame") {
+    struct Case {
+        int vector;
+        std::initializer_list<uint16_t> code;
+    };
+    const Case cases[] = {
+        {6, {0x70ff, 0x4181, CpuFixture::kBraSelf}},          // MOVEQ #-1,D0; CHK.W D1,D0
+        {7, {0x44fc, 0x0002, 0x4e76, CpuFixture::kBraSelf}},  // MOVE #V,CCR; TRAPV
+        {5, {0x80c1, CpuFixture::kBraSelf}},                  // DIVU D1,D0 (D1 = 0)
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.vector);
+        CpuFixture f;
+        f.park_vector(c.vector);
+        f.code(c.code);
+        f.reset_and_run();
+
+        REQUIRE(f.cpu.pc() == CpuFixture::kHandlerPc);
+        // SR, PC, format/vector word: 4 words, not the 68020's 6-word format 2.
+        CHECK(f.cpu.sp() == CpuFixture::kInitialSsp - 8);
+        CHECK(f.frame_vector_word() == uint16_t(c.vector << 2));
+    }
 }
 
 }  // TEST_SUITE

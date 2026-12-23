@@ -448,6 +448,10 @@ typedef uint32 uint64;
 	#define CPU_TYPE_IS_010_LESS(A)    CPU_TYPE_IS_EC020_LESS(A)
 #endif
 
+/* zcdi: the SCC68070 uses 68010 short frames and brief extension words only.
+ * Kept apart from CPU_TYPE_IS_010_LESS, which also gates timing. */
+#define CPU_TYPE_IS_010_LESS_OR_SCC070(A) (CPU_TYPE_IS_010_LESS(A) || (A) == CPU_TYPE_SCC070)
+
 #if M68K_EMULATE_020 || M68K_EMULATE_EC020
 	#define CPU_TYPE_IS_020_VARIANT(A) ((A) & (CPU_TYPE_EC020 | CPU_TYPE_020))
 #else
@@ -1301,7 +1305,7 @@ static inline uint m68ki_get_ea_ix(uint An)
 	uint bd = 0;                        /* Base Displacement */
 	uint od = 0;                        /* Outer Displacement */
 
-	if(CPU_TYPE_IS_010_LESS(CPU_TYPE))
+	if(CPU_TYPE_IS_010_LESS_OR_SCC070(CPU_TYPE))
 	{
 		/* Calculate index */
 		Xn = REG_DA[extension>>12];     /* Xn */
@@ -1896,7 +1900,7 @@ static inline void m68ki_exception_trap(uint vector)
 {
 	uint sr = m68ki_init_exception();
 
-	if(CPU_TYPE_IS_010_LESS(CPU_TYPE))
+	if(CPU_TYPE_IS_010_LESS_OR_SCC070(CPU_TYPE))
 		m68ki_stack_frame_0000(REG_PC, sr, vector);
 	else
 		m68ki_stack_frame_0010(sr, vector);
@@ -1932,7 +1936,7 @@ static inline void m68ki_exception_trace(void)
 {
 	uint sr = m68ki_init_exception();
 
-	if(CPU_TYPE_IS_010_LESS(CPU_TYPE))
+	if(CPU_TYPE_IS_010_LESS_OR_SCC070(CPU_TYPE))
 	{
 		#if M68K_EMULATE_ADDRESS_ERROR == M68K_OPT_ON
 		if(CPU_TYPE_IS_000(CPU_TYPE))

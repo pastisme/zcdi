@@ -32,9 +32,6 @@ MusashiCore::MusashiCore(Board& board) : board_(&board) {
     m68k_init();
     m68k_set_cpu_type(M68K_CPU_TYPE_SCC68070);
     m68k_set_int_ack_callback(&MusashiCore::int_ack);
-
-    // Known gap: CPU_TYPE_IS_010_LESS omits SCC070, so CHK/TRAPV/div0/trace
-    // push a format-2 frame (not seen in practice).
 }
 
 MusashiCore::~MusashiCore() {
